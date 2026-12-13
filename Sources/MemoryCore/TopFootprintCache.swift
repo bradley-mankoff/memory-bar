@@ -13,13 +13,6 @@ public struct TopFootprintCache: Sendable {
 
     public init() {}
 
-    /// How old the held sample is at `now`, or nil when none was read yet.
-    /// The tick decision compares this with the age it allows, so the cache
-    /// stays the one place that knows when its sample was taken.
-    public func age(at now: Date) -> TimeInterval? {
-        sampled.map { now.timeIntervalSince($0.at) }
-    }
-
     /// The sample to use now, reading a new one only when the cache is empty or
     /// older than the allowed `maximumAge`, or when `force` is set.
     public mutating func sample(

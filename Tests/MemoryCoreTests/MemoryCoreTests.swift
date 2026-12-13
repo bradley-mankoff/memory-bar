@@ -7,6 +7,7 @@ import MemoryCore
 /// are fixed dates, as in TopFootprintCacheTests, and every bound is the
 /// literal the Bead names (15 seconds, a minute, 45 seconds, 10 minutes)
 /// rather than the code's own constant, so a changed constant fails here.
+/// Each test checks one thing, so a failure names the one rule that broke.
 final class MemoryCoreTests: XCTestCase {
     private let start = Date(timeIntervalSince1970: 1_800_000_000)
 
@@ -44,7 +45,7 @@ final class MemoryCoreTests: XCTestCase {
         XCTAssertTrue(decision.readsProcesses)
     }
 
-    func testAWantedFile59SecondsOldMakesMemoryBarWatched() {
+    func testAWantedFile59SecondsOldReadsTheProcessListWhenTheLastReadIs15SecondsOld() {
         let decision = decision(
             popupIsOpen: false,
             wantedModifiedAt: start.addingTimeInterval(-59),
@@ -52,11 +53,21 @@ final class MemoryCoreTests: XCTestCase {
             newestMemoryUseSampleAt: start
         )
 
-        XCTAssertTrue(decision.isWatched)
         XCTAssertTrue(decision.readsProcesses)
     }
 
-    func testAWantedFile61SecondsOldDoesNotMakeMemoryBarWatched() {
+    func testAWantedFile59SecondsOldLimitsTopReuseTo45Seconds() {
+        let decision = decision(
+            popupIsOpen: false,
+            wantedModifiedAt: start.addingTimeInterval(-59),
+            lastProcessReadAt: start.addingTimeInterval(-15),
+            newestMemoryUseSampleAt: start
+        )
+
+        XCTAssertEqual(decision.topMaximumAge, 45)
+    }
+
+    func testAWantedFile61SecondsOldDoesNotReadTheProcessListWhenTheLastReadIs15SecondsOld() {
         let decision = decision(
             popupIsOpen: false,
             wantedModifiedAt: start.addingTimeInterval(-61),
@@ -64,11 +75,21 @@ final class MemoryCoreTests: XCTestCase {
             newestMemoryUseSampleAt: start
         )
 
-        XCTAssertFalse(decision.isWatched)
         XCTAssertFalse(decision.readsProcesses)
     }
 
-    func testAMissingWantedFileDoesNotMakeMemoryBarWatched() {
+    func testAWantedFile61SecondsOldLimitsTopReuseTo600Seconds() {
+        let decision = decision(
+            popupIsOpen: false,
+            wantedModifiedAt: start.addingTimeInterval(-61),
+            lastProcessReadAt: start.addingTimeInterval(-15),
+            newestMemoryUseSampleAt: start
+        )
+
+        XCTAssertEqual(decision.topMaximumAge, 600)
+    }
+
+    func testAMissingWantedFileDoesNotReadTheProcessListWhenTheLastReadIs15SecondsOld() {
         let decision = decision(
             popupIsOpen: false,
             wantedModifiedAt: nil,
@@ -76,8 +97,18 @@ final class MemoryCoreTests: XCTestCase {
             newestMemoryUseSampleAt: start
         )
 
-        XCTAssertFalse(decision.isWatched)
         XCTAssertFalse(decision.readsProcesses)
+    }
+
+    func testAMissingWantedFileLimitsTopReuseTo600Seconds() {
+        let decision = decision(
+            popupIsOpen: false,
+            wantedModifiedAt: nil,
+            lastProcessReadAt: start.addingTimeInterval(-15),
+            newestMemoryUseSampleAt: start
+        )
+
+        XCTAssertEqual(decision.topMaximumAge, 600)
     }
 
     func testWhileNotWatchedTheProcessListIsNotReadWhenNoSampleIsDue() {
@@ -106,43 +137,26 @@ final class MemoryCoreTests: XCTestCase {
         XCTAssertTrue(decision.readsProcesses)
     }
 
-    func testATopSample9MinutesOldIsReusedWhileNotWatched() {
+    func testWhileNotWatchedTopReuseIsLimitedTo600Seconds() {
         let decision = decision(
             popupIsOpen: false,
             wantedModifiedAt: nil,
             lastProcessReadAt: start.addingTimeInterval(-60),
-            newestMemoryUseSampleAt: start.addingTimeInterval(-60),
-            topSampleAge: 9 * 60
+            newestMemoryUseSampleAt: start.addingTimeInterval(-60)
         )
 
         XCTAssertEqual(decision.topMaximumAge, 600)
-        XCTAssertTrue(decision.topSampleCanBeReused)
     }
 
-    func testATopSampleOlderThan10MinutesIsRefusedWhileNotWatched() {
-        let decision = decision(
-            popupIsOpen: false,
-            wantedModifiedAt: nil,
-            lastProcessReadAt: start.addingTimeInterval(-60),
-            newestMemoryUseSampleAt: start.addingTimeInterval(-60),
-            topSampleAge: 601
-        )
-
-        XCTAssertEqual(decision.topMaximumAge, 600)
-        XCTAssertFalse(decision.topSampleCanBeReused)
-    }
-
-    func testATopSample9MinutesOldIsRefusedWhileWatched() {
+    func testWhileWatchedTopReuseIsLimitedTo45Seconds() {
         let decision = decision(
             popupIsOpen: true,
             wantedModifiedAt: nil,
             lastProcessReadAt: start.addingTimeInterval(-15),
-            newestMemoryUseSampleAt: start,
-            topSampleAge: 9 * 60
+            newestMemoryUseSampleAt: start
         )
 
         XCTAssertEqual(decision.topMaximumAge, 45)
-        XCTAssertFalse(decision.topSampleCanBeReused)
     }
 
     func testTheFirstTickReadsTheProcessListWhenNothingWasReadOrSampledYet() {
@@ -161,8 +175,7 @@ final class MemoryCoreTests: XCTestCase {
         popupOpened: Bool = false,
         wantedModifiedAt: Date?,
         lastProcessReadAt: Date?,
-        newestMemoryUseSampleAt: Date?,
-        topSampleAge: TimeInterval? = nil
+        newestMemoryUseSampleAt: Date?
     ) -> MemoryCore.Decision {
         MemoryCore.decision(
             at: start,
@@ -170,8 +183,7 @@ final class MemoryCoreTests: XCTestCase {
             popupOpened: popupOpened,
             wantedModifiedAt: wantedModifiedAt,
             lastProcessReadAt: lastProcessReadAt,
-            newestMemoryUseSampleAt: newestMemoryUseSampleAt,
-            topSampleAge: topSampleAge
+            newestMemoryUseSampleAt: newestMemoryUseSampleAt
         )
     }
 }

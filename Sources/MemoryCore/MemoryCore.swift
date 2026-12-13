@@ -6,9 +6,9 @@ import Foundation
 /// because they cost about 25 microseconds and stay on every three second
 /// tick. A caller passes the facts it holds (the time now from its clock,
 /// the popup state from the popup, the Wanted file's modification time from
-/// `WantedFile`, and the last read, newest Memory Use Sample and `top`
-/// sample age it already tracks) and gets this answer back, so the rules
-/// live here rather than in the store.
+/// `WantedFile`, and the last read and newest Memory Use Sample it already
+/// tracks) and gets this answer back, so the rules live here rather than
+/// in the store.
 public enum MemoryCore {
     /// While Watched the process list is read at most this often: the
     /// fifteen second cadence every bar follows while someone is looking.
@@ -26,25 +26,18 @@ public enum MemoryCore {
     /// measured exactly either way.
     public static let topMaximumAgeWhileNotWatched: TimeInterval = 10 * 60
 
-    /// Whether this tick reads the process list, whether memory_bar is
-    /// Watched, how old a `top` sample may be reused on this tick, and
-    /// whether the `top` sample the caller holds is young enough to reuse.
+    /// Whether this tick reads the process list, and how old a `top`
+    /// sample may be reused on this tick.
     public struct Decision: Equatable, Sendable {
         public var readsProcesses: Bool
-        public var isWatched: Bool
         public var topMaximumAge: TimeInterval
-        public var topSampleCanBeReused: Bool
 
         public init(
             readsProcesses: Bool,
-            isWatched: Bool,
-            topMaximumAge: TimeInterval,
-            topSampleCanBeReused: Bool
+            topMaximumAge: TimeInterval
         ) {
             self.readsProcesses = readsProcesses
-            self.isWatched = isWatched
             self.topMaximumAge = topMaximumAge
-            self.topSampleCanBeReused = topSampleCanBeReused
         }
     }
 
@@ -61,8 +54,7 @@ public enum MemoryCore {
         popupOpened: Bool = false,
         wantedModifiedAt: Date?,
         lastProcessReadAt: Date?,
-        newestMemoryUseSampleAt: Date?,
-        topSampleAge: TimeInterval?
+        newestMemoryUseSampleAt: Date?
     ) -> Decision {
         let wantedIsFresh = wantedModifiedAt.map {
             now.timeIntervalSince($0) < wantedFreshness
@@ -81,9 +73,7 @@ public enum MemoryCore {
             : topMaximumAgeWhileNotWatched
         return Decision(
             readsProcesses: popupOpened || (isWatched && watchedReadDue) || sampleDue,
-            isWatched: isWatched,
-            topMaximumAge: topMaximumAge,
-            topSampleCanBeReused: topSampleAge.map { $0 <= topMaximumAge } ?? false
+            topMaximumAge: topMaximumAge
         )
     }
 }
