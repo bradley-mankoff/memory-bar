@@ -9,16 +9,18 @@ import Foundation
 /// and newest Memory Use Sample it already tracks) and gets this answer
 /// back, so the rules live here rather than in the store.
 public enum MemoryCore {
-    /// While Watched the process list is read at most this often, and the
-    /// totals, Total CPU Used and Bar label are read at most this often
-    /// from the last totals refresh: the fifteen second cadence every bar
-    /// follows while someone is looking, shared so the two cannot drift
-    /// apart.
-    public static let watchedProcessReadInterval: TimeInterval = 15
+    /// The shared Watched cadence: while Watched the process list, the
+    /// totals, Total CPU Used and the Bar label are read at most this
+    /// often, measured from their last reads. It is the fifteen second
+    /// cadence every bar follows while someone is looking, shared so
+    /// these reads cannot drift apart.
+    public static let watchedInterval: TimeInterval = 15
 
     /// While not Watched the totals, Total CPU Used and Bar label are read
-    /// at most this often, measured from the last totals refresh.
-    public static let totalsReadInterval: TimeInterval = 60
+    /// at most this often, measured from the last totals refresh. This
+    /// applies only while not Watched; while Watched, `watchedInterval`
+    /// governs those reads.
+    public static let totalsReadIntervalWhileNotWatched: TimeInterval = 60
 
     /// A Wanted file younger than this means someone is looking from the
     /// status page. The status page renews it while its Memory page is
@@ -76,15 +78,13 @@ public enum MemoryCore {
             now.timeIntervalSince($0) < wantedFreshness
         } ?? false
         let isWatched = popupIsOpen || wantedIsFresh
-        let watchedReadDue = lastProcessReadAt.map {
-            now.timeIntervalSince($0) >= watchedProcessReadInterval
-        } ?? true
-        let sampleDue = newestMemoryUseSampleAt.map {
-            now.timeIntervalSince($0) >= MemoryUseRecord.sampleInterval
-        } ?? true
-        let totalsIntervalDue = lastTotalsReadAt.map {
-            now.timeIntervalSince($0) >= (isWatched ? watchedProcessReadInterval : totalsReadInterval)
-        } ?? true
+        let watchedReadDue = isDue(since: lastProcessReadAt, every: watchedInterval, at: now)
+        let sampleDue = isDue(since: newestMemoryUseSampleAt, every: MemoryUseRecord.sampleInterval, at: now)
+        let totalsIntervalDue = isDue(
+            since: lastTotalsReadAt,
+            every: isWatched ? watchedInterval : totalsReadIntervalWhileNotWatched,
+            at: now
+        )
         // While Watched the limit is the cache's own, so the two cannot
         // drift apart; while not Watched the ten minute limit above holds.
         let topMaximumAge = isWatched
@@ -95,5 +95,12 @@ public enum MemoryCore {
             readsProcesses: popupOpened || (isWatched && watchedReadDue) || sampleDue,
             topMaximumAge: topMaximumAge
         )
+    }
+
+    /// Whether a read is due: true when it has never happened (`last` is
+    /// nil), or when at least `interval` has passed since it last happened.
+    private static func isDue(since last: Date?, every interval: TimeInterval, at now: Date) -> Bool {
+        guard let last else { return true }
+        return now.timeIntervalSince(last) >= interval
     }
 }
