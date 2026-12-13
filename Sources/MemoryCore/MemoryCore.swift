@@ -42,7 +42,7 @@ public enum MemoryCore {
     }
 
     /// The decision for one tick. The tick reads the process list when it
-    /// is the tick the popup opens on, or when memory_bar is Watched and
+    /// is the tick the popup opens on, or when memory-bar is Watched and
     /// the last read is at least fifteen seconds old (or never happened),
     /// or when a Memory Use Sample is due: none stored yet, or the newest
     /// one at least a sample interval old. `popupOpened` is the caller's

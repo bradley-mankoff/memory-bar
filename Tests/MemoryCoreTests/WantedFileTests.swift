@@ -1,7 +1,7 @@
 import XCTest
 import MemoryCore
 
-/// The Wanted file reader: memory_bar only reads the file, and the status
+/// The Wanted file reader: memory-bar only reads the file, and the status
 /// page renews it while its Memory page is open, so its modification time
 /// is the whole message.
 final class WantedFileTests: XCTestCase {

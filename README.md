@@ -1,6 +1,6 @@
-# memory_bar
+# memory-bar
 
-memory_bar is a macOS menu bar item that shows the numbers of Activity Monitor's Memory tab,
+memory-bar is a macOS menu bar item that shows the numbers of Activity Monitor's Memory tab,
 plus the Mac's total CPU use. Its label is Memory Used and the Mac's total CPU use, colored by how much of the Mac's
 memory is in use: green below half, yellow to seven eighths, red above. Its popup shows Memory Used with Physical Memory, Cached Files, Swap Used,
 App Memory, Wired Memory, Compressed and Total CPU Used, then every process by
@@ -22,12 +22,12 @@ Each line holds `time`, `memoryUsed`, `appMemory`, `wiredMemory`, `compressed` a
 
 That builds the app with `swift build -c release`, installs it as
 `~/Applications/MemoryBar.app`, signs it ad hoc, and loads the login job
-`com.bradley-mankoff.memorybar` from `~/Library/LaunchAgents`, which opens it at login and
+`com.bradley-mankoff.memory-bar` from `~/Library/LaunchAgents`, which opens it at login and
 restarts it after a crash. It needs macOS 13 or later and a Swift toolchain
 (`xcode-select --install`).
 
-To remove it, run `launchctl bootout gui/$(id -u)/com.bradley-mankoff.memorybar`, then delete
-`~/Applications/MemoryBar.app` and `~/Library/LaunchAgents/com.bradley-mankoff.memorybar.plist`.
+To remove it, run `launchctl bootout gui/$(id -u)/com.bradley-mankoff.memory-bar`, then delete
+`~/Applications/MemoryBar.app` and `~/Library/LaunchAgents/com.bradley-mankoff.memory-bar.plist`.
 
 ## Tests
 
@@ -37,7 +37,7 @@ swift test
 
 ## Acknowledgements
 
-memory_bar copies its numbers, names and layout from Apple's Activity Monitor, so that a
+memory-bar copies its numbers, names and layout from Apple's Activity Monitor, so that a
 reading in the bar means what the same reading means there. It is not affiliated with Apple.
 
 ## License

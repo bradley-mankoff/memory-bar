@@ -3,7 +3,7 @@ import Foundation
 /// Keeps the last `top` sample because the subprocess costs about half a
 /// second. Refresh passes `force` to sample the process table again, and
 /// the caller passes the age its tick decision allows, which is 45 seconds
-/// while memory_bar is Watched and ten minutes while it is not.
+/// while memory-bar is Watched and ten minutes while it is not.
 public struct TopFootprintCache: Sendable {
     /// Long enough that `top` runs about once a minute, short enough that the
     /// roughly 280 protected rows do not drift far from Activity Monitor.
