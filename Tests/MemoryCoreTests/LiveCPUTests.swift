@@ -52,13 +52,31 @@ final class LiveCPUTests: XCTestCase {
     }
 
     func testLiveCPUTicksAdvanceWithTheHost() throws {
-        let first = try XCTUnwrap(LiveCPU.read(), "the kernel refused the CPU tick counters")
-        Thread.sleep(forTimeInterval: 0.2)
-        let second = try XCTUnwrap(LiveCPU.read())
+        let first = try readLiveCPUTicks()
+        // The kernel updates the tick counters in steps, so a fixed 0.2-second
+        // wait sometimes ends inside the same step and reads unchanged
+        // counters. Keep rereading until the total grows, giving up after
+        // about two seconds; the assertion below still fails if the counters
+        // never advance. Polling every 0.05 seconds catches the next step
+        // promptly without busy-spinning on the kernel.
+        let giveUpAfter: TimeInterval = 2
+        let pollInterval: TimeInterval = 0.05
+        let deadline = Date().addingTimeInterval(giveUpAfter)
+        var second = try readLiveCPUTicks()
+        while second.total <= first.total, Date() < deadline {
+            Thread.sleep(forTimeInterval: pollInterval)
+            second = try readLiveCPUTicks()
+        }
         XCTAssertGreaterThan(second.total, first.total)
         let used = try XCTUnwrap(second.totalUsed(since: first))
         XCTAssertGreaterThanOrEqual(used, 0)
         XCTAssertLessThanOrEqual(used, 1)
+    }
+
+    /// The host's tick counters now, failing the test with that reason when
+    /// the kernel refuses them.
+    private func readLiveCPUTicks() throws -> CPUTicks {
+        try XCTUnwrap(LiveCPU.read(), "the kernel refused the CPU tick counters")
     }
 
     private let earlier = CPUTicks(user: 1_000, system: 500, idle: 8_000, nice: 0)
