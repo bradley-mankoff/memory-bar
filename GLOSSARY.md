@@ -75,3 +75,11 @@ _Avoid_: Decrease, release
 **Memory Release**:
 The Memory footprint one process gave back between two Memory Use Samples, by shrinking or by leaving the top list. A Memory Drop holds one Memory Release for each process its top list names.
 _Avoid_: Drop, decrease
+
+**Wanted file**:
+The file `~/.local/state/bars/memory-bar.wanted`, whose modification time the Factory's status page renews while its Memory page is open, to say someone is looking from there.
+_Avoid_: Flag, lock
+
+**Watched**:
+memory_bar is Watched while its popup is open or its Wanted file was renewed less than a minute ago. Only while Watched does it read the process list on every refresh.
+_Avoid_: Active, visible, open
