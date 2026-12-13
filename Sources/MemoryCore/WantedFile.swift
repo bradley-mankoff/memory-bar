@@ -1,7 +1,7 @@
 import Foundation
 
 /// The Wanted file, `~/.local/state/bars/memory-bar.wanted`. The Factory's
-/// status page renews it while its Memory page is open and memory_bar only
+/// status page renews it while its Memory page is open and memory-bar only
 /// reads it, so its modification time alone says whether someone is
 /// looking from there.
 public enum WantedFile {

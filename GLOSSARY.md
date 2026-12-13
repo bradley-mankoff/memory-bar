@@ -1,4 +1,4 @@
-# memory_bar
+# memory-bar
 
 A macOS menu bar app that shows memory load and total CPU load from Activity Monitor.
 
@@ -81,5 +81,5 @@ The file `~/.local/state/bars/memory-bar.wanted`, whose modification time the Fa
 _Avoid_: Flag, lock
 
 **Watched**:
-memory_bar is Watched while its popup is open or its Wanted file was renewed less than a minute ago. Only while Watched does it read the process list every 15 seconds; otherwise it reads it once a minute.
+memory-bar is Watched while its popup is open or its Wanted file was renewed less than a minute ago. Only while Watched does it read the process list every 15 seconds; otherwise it reads it once a minute.
 _Avoid_: Active, visible, open

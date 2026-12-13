@@ -7,11 +7,26 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 
-label=com.bradley-mankoff.memorybar
+label=com.bradley-mankoff.memory-bar
 app="$HOME/Applications/MemoryBar.app"
 agent="$HOME/Library/LaunchAgents/$label.plist"
 
 swift build -c release
+
+# A Mac that installed under the old name keeps one menu bar item: stop the old login
+# job and delete its plist, so no old job starts the app beside the new one. This runs
+# only once the build has succeeded, so a Mac that cannot build keeps the app it has.
+# The check is launchd having the job loaded or the plist being there, because a job
+# loaded without a plist still runs until the next login, and a plist whose job is not
+# loaded yet would be loaded at the next login. The app itself keeps its name and
+# folder, so there is no old app to delete.
+old_label=com.bradley-mankoff.memorybar
+old_agent="$HOME/Library/LaunchAgents/$old_label.plist"
+if launchctl print "gui/$UID/$old_label" >/dev/null 2>&1 || [ -e "$old_agent" ]; then
+    launchctl bootout "gui/$UID/$old_label" 2>/dev/null || true
+    rm -f "$old_agent"
+fi
+
 mkdir -p "$app/Contents/MacOS"
 cp -f .build/release/MemoryBar "$app/Contents/MacOS/MemoryBar"
 cat > "$app/Contents/Info.plist" <<EOF

@@ -12,5 +12,6 @@ let package = Package(
         .target(name: "MemoryCore", path: "Sources/MemoryCore"),
         .executableTarget(name: "MemoryBar", dependencies: ["MemoryCore"], path: "Sources/MemoryBar"),
         .testTarget(name: "MemoryCoreTests", dependencies: ["MemoryCore"], path: "Tests/MemoryCoreTests"),
+        .testTarget(name: "InstallTests", dependencies: [], path: "Tests/InstallTests"),
     ]
 )
