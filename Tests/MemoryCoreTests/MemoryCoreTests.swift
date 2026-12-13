@@ -1,11 +1,12 @@
 import XCTest
 import MemoryCore
 
-/// The tick decision: the Bar label and totals stay on the three second
-/// timer either way, and this type says whether the tick also reads the
-/// whole process list, and how old a `top` sample it may reuse. The times
-/// are fixed dates, as in TopFootprintCacheTests, and every bound is the
-/// literal the Bead names (15 seconds, a minute, 45 seconds, 10 minutes)
+/// The tick decision: this type says whether the tick reads the memory
+/// totals (with Total CPU Used and the Bar label they drive), whether it
+/// also reads the whole process list, and how old a `top` sample it may
+/// reuse. The times are fixed dates, as in TopFootprintCacheTests, and
+/// every bound is the literal the Bead names (15 seconds, a minute,
+/// 45 seconds, 10 minutes)
 /// rather than the code's own constant, so a changed constant fails here.
 /// Each test checks one thing, so a failure names the one rule that broke.
 final class MemoryCoreTests: XCTestCase {
@@ -170,11 +171,101 @@ final class MemoryCoreTests: XCTestCase {
         XCTAssertTrue(decision.readsProcesses)
     }
 
+    func testWhileNotWatchedTotalsAreDue60SecondsAfterTheLastTotalsRefresh() {
+        // The newest Memory Use Sample is fresh, so only the totals
+        // interval makes this tick due.
+        let decision = decision(
+            popupIsOpen: false,
+            wantedModifiedAt: nil,
+            lastProcessReadAt: start,
+            lastTotalsReadAt: start.addingTimeInterval(-60),
+            newestMemoryUseSampleAt: start
+        )
+
+        XCTAssertTrue(decision.readsTotals)
+    }
+
+    func testWhileNotWatchedTotalsAreNotDue59SecondsAfterTheLastTotalsRefresh() {
+        let decision = decision(
+            popupIsOpen: false,
+            wantedModifiedAt: nil,
+            lastProcessReadAt: start,
+            lastTotalsReadAt: start.addingTimeInterval(-59),
+            newestMemoryUseSampleAt: start
+        )
+
+        XCTAssertFalse(decision.readsTotals)
+    }
+
+    func testWhileWatchedTotalsAreDue15SecondsAfterTheLastTotalsRefresh() {
+        let decision = decision(
+            popupIsOpen: true,
+            wantedModifiedAt: nil,
+            lastProcessReadAt: start,
+            lastTotalsReadAt: start.addingTimeInterval(-15),
+            newestMemoryUseSampleAt: start
+        )
+
+        XCTAssertTrue(decision.readsTotals)
+    }
+
+    func testWhileWatchedTotalsAreNotDue14SecondsAfterTheLastTotalsRefresh() {
+        let decision = decision(
+            popupIsOpen: true,
+            wantedModifiedAt: nil,
+            lastProcessReadAt: start,
+            lastTotalsReadAt: start.addingTimeInterval(-14),
+            newestMemoryUseSampleAt: start
+        )
+
+        XCTAssertFalse(decision.readsTotals)
+    }
+
+    func testTheTickThePopupOpensOnReadsTotalsAtOnce() {
+        let decision = decision(
+            popupIsOpen: true,
+            popupOpened: true,
+            wantedModifiedAt: nil,
+            lastProcessReadAt: start,
+            lastTotalsReadAt: start.addingTimeInterval(-1),
+            newestMemoryUseSampleAt: start
+        )
+
+        XCTAssertTrue(decision.readsTotals)
+    }
+
+    func testTotalsAreDueWhenTheyWereNeverRead() {
+        let decision = decision(
+            popupIsOpen: false,
+            wantedModifiedAt: nil,
+            lastProcessReadAt: start,
+            lastTotalsReadAt: nil,
+            newestMemoryUseSampleAt: start
+        )
+
+        XCTAssertTrue(decision.readsTotals)
+    }
+
+    func testTheTickAMemoryUseSampleIsDueOnReadsTotalsForThatSample() {
+        // The sample stores this tick's totals beside its processes, so a
+        // sample tick reads totals even inside the totals interval.
+        let decision = decision(
+            popupIsOpen: false,
+            wantedModifiedAt: nil,
+            lastProcessReadAt: start,
+            lastTotalsReadAt: start.addingTimeInterval(-45),
+            newestMemoryUseSampleAt: start.addingTimeInterval(-60)
+        )
+
+        XCTAssertTrue(decision.readsTotals)
+    }
+
     private func decision(
         popupIsOpen: Bool,
         popupOpened: Bool = false,
         wantedModifiedAt: Date?,
         lastProcessReadAt: Date?,
+        lastTotalsReadAt: Date? = nil,
         newestMemoryUseSampleAt: Date?
     ) -> MemoryCore.Decision {
         MemoryCore.decision(
@@ -183,6 +274,7 @@ final class MemoryCoreTests: XCTestCase {
             popupOpened: popupOpened,
             wantedModifiedAt: wantedModifiedAt,
             lastProcessReadAt: lastProcessReadAt,
+            lastTotalsReadAt: lastTotalsReadAt,
             newestMemoryUseSampleAt: newestMemoryUseSampleAt
         )
     }

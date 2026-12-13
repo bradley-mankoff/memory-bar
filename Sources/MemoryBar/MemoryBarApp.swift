@@ -8,7 +8,7 @@ struct MemoryBarApp: App {
         MenuBarExtra {
             ContentView(store: store)
         } label: {
-            Image(nsImage: BarLabelImage.make(text: store.barLabel, color: store.barColor))
+            Image(nsImage: store.barLabelImage)
         }
         .menuBarExtraStyle(.window)
     }

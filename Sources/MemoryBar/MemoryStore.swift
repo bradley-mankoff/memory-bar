@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import SwiftUI
 import MemoryCore
@@ -14,6 +15,10 @@ final class MemoryStore: ObservableObject {
     /// True once the first live reading has replaced the empty sample rows.
     @Published private(set) var hasReadProcesses = false
     @Published private(set) var sizesAreApproximate = false
+    /// The Bar label image the menu bar shows. Replaced only when the
+    /// label's text or colour changes, because macOS redraws the menu bar
+    /// item once per display when its image changes.
+    @Published private(set) var barLabelImage = NSImage()
 
     private var timer: Timer?
     private let refreshInterval: TimeInterval = 3
@@ -35,6 +40,12 @@ final class MemoryStore: ObservableObject {
     /// When the process list was last read, the start of that read. The
     /// tick decision measures the Watched interval from here.
     private var lastProcessReadAt: Date?
+    /// When the totals were last read. The tick decision measures the
+    /// totals and Bar label intervals from here.
+    private var lastTotalsReadAt: Date?
+    /// The Bar label text and colour currently shown, so a refresh whose
+    /// label is unchanged publishes no new image.
+    private var displayedBarLabel = DisplayedBarLabel()
 
     init() {
         refresh()
@@ -75,25 +86,25 @@ final class MemoryStore: ObservableObject {
         popupOpenedAwaitingRead = false
     }
 
-    /// One three second tick. The totals and Total CPU Used are read on
-    /// every tick, so the Bar label stays live as today. Whether the tick
-    /// also reads the whole process list is MemoryCore's decision: the
-    /// rules for when to read are MemoryCore's, and this store only
-    /// tracks the facts it passes in (the popup state, the flag that the
-    /// popup opened awaiting a read, and the time of the last read),
-    /// plus the Wanted file's modification time and the newest Memory
-    /// Use Sample time, which the Wanted file and the record hold. The
-    /// process read runs off the main thread because a fresh `top`
-    /// sample costs about half a second; the totals and CPU ticks are
-    /// cheap enough to read on the spot. Refresh passes
-    /// `forceTopSample`, which reads the process list and a fresh `top`
-    /// sample without waiting for the decision.
+    /// One timer tick (every three seconds, so the popup opening and the
+    /// Wanted file's renewal are noticed promptly). MemoryCore's decision
+    /// says whether this tick reads the totals, Total CPU Used and the
+    /// Bar label — every fifteen seconds while Watched, every sixty
+    /// otherwise, at once on the tick the popup opens — and whether it
+    /// also reads the whole process list; the rules are MemoryCore's, and
+    /// this store only tracks the facts it passes in (the popup state,
+    /// the flag that the popup opened awaiting a read, and the times of
+    /// the last reads), plus the Wanted file's modification time and the
+    /// newest Memory Use Sample time, which the Wanted file and the
+    /// record hold. A tick that is not due for the totals reads only the
+    /// Wanted file's modification time. Total CPU Used is therefore the
+    /// average since the previous totals refresh. The process read runs
+    /// off the main thread because a fresh `top` sample costs about half
+    /// a second; the totals and CPU ticks are cheap enough to read on the
+    /// spot. Refresh passes `forceTopSample`, which reads the totals and
+    /// the process list with a fresh `top` sample without waiting for the
+    /// decision.
     func refresh(forceTopSample: Bool = false) {
-        snapshot.totals = LiveTotals.read()
-        if let ticks = LiveCPU.read() {
-            snapshot.totalCPUUsed = cpuSampler.sample(ticks)
-        }
-        guard !isRefreshInFlight else { return }
         let now = Date()
         let decision = MemoryCore.decision(
             at: now,
@@ -101,8 +112,18 @@ final class MemoryStore: ObservableObject {
             popupOpened: popupOpenedAwaitingRead,
             wantedModifiedAt: WantedFile.modificationTime(at: WantedFile.defaultURL),
             lastProcessReadAt: lastProcessReadAt,
+            lastTotalsReadAt: lastTotalsReadAt,
             newestMemoryUseSampleAt: memoryUseRecord.newestMemoryUseSampleTime
         )
+        if forceTopSample || decision.readsTotals {
+            snapshot.totals = LiveTotals.read()
+            if let ticks = LiveCPU.read() {
+                snapshot.totalCPUUsed = cpuSampler.sample(ticks)
+            }
+            lastTotalsReadAt = now
+            publishBarLabelImageIfChanged()
+        }
+        guard !isRefreshInFlight else { return }
         guard forceTopSample || decision.readsProcesses else { return }
         popupOpenedAwaitingRead = false
         lastProcessReadAt = now
@@ -119,6 +140,17 @@ final class MemoryStore: ObservableObject {
             self.lastUpdated = Date()
             self.isRefreshInFlight = false
             self.recordMemoryUse(at: now)
+        }
+    }
+
+    /// Publishes a new Bar label image only when the label's text or
+    /// colour differs from the one shown, so an unchanged label leaves the
+    /// menu bar item undrawn.
+    private func publishBarLabelImageIfChanged() {
+        let text = barLabel
+        let color = barColor
+        if displayedBarLabel.update(text: text, color: color) {
+            barLabelImage = BarLabelImage.make(text: text, color: color)
         }
     }
 
