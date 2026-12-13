@@ -29,6 +29,28 @@ final class TopFootprintCacheTests: XCTestCase {
         XCTAssertEqual(refreshed.footprints[0], 30 * MemoryBytes.gigabyte)
     }
 
+    func testSampleIsReusedForNineMinutesWhenTheAllowedAgeIsTenMinutes() {
+        var cache = TopFootprintCache()
+        _ = cache.sample(at: start) {
+            TopMemorySample(footprints: [0: 20 * MemoryBytes.gigabyte])
+        }
+        let reused = cache.sample(at: start.addingTimeInterval(9 * 60), maximumAge: 600) {
+            TopMemorySample(footprints: [0: 30 * MemoryBytes.gigabyte])
+        }
+        XCTAssertEqual(reused.footprints[0], 20 * MemoryBytes.gigabyte)
+    }
+
+    func testSampleIsReadAgainAfterTenMinutesWhenTheAllowedAgeIsTenMinutes() {
+        var cache = TopFootprintCache()
+        _ = cache.sample(at: start) {
+            TopMemorySample(footprints: [0: 20 * MemoryBytes.gigabyte])
+        }
+        let refreshed = cache.sample(at: start.addingTimeInterval(601), maximumAge: 600) {
+            TopMemorySample(footprints: [0: 30 * MemoryBytes.gigabyte])
+        }
+        XCTAssertEqual(refreshed.footprints[0], 30 * MemoryBytes.gigabyte)
+    }
+
     func testRefreshForcesANewSample() {
         var cache = TopFootprintCache()
         _ = cache.sample(at: start) {
