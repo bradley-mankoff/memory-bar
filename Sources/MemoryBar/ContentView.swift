@@ -34,6 +34,10 @@ struct ContentView: View {
             Divider()
             footer
         }
+        // The popup's appearance is how the store learns it opened or
+        // closed, which is what makes memory_bar Watched from its own side.
+        .onAppear { store.popupDidOpen() }
+        .onDisappear { store.popupDidClose() }
     }
 
     private var totalsSection: some View {

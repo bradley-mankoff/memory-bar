@@ -22,6 +22,19 @@ final class MemoryStore: ObservableObject {
     private var isRefreshInFlight = false
     /// The rolling day of memory use, loaded so the window outlives a restart.
     private var memoryUseRecord = MemoryUseRecordFile.load(from: MemoryUseRecordFile.defaultURL)
+    /// Whether the popup is shown, told by its appearance in ContentView.
+    private var popupIsOpen = false
+    /// True from the popup opening until a process read has started for
+    /// that opening, so that tick reads at once even inside the fifteen
+    /// second Watched interval. `popupDidOpen` sets it and calls
+    /// `refresh()` itself, and the read that starts there clears it as
+    /// that read starts. It is left set only when a read already in
+    /// flight makes `refresh()` return early before a new read starts,
+    /// so the next tick reads instead of waiting out the interval.
+    private var popupOpenedAwaitingRead = false
+    /// When the process list was last read, the start of that read. The
+    /// tick decision measures the Watched interval from here.
+    private var lastProcessReadAt: Date?
 
     init() {
         refresh()
@@ -47,24 +60,58 @@ final class MemoryStore: ObservableObject {
         ProcessList.filtered(snapshot.processes, search: searchText)
     }
 
-    /// Replaces the process rows with a live reading and the totals and Total
-    /// CPU Used with the counters read now. The process read runs off the main
-    /// thread because a fresh `top` sample costs about half a second, while the
-    /// popup refreshes every three seconds; the totals and CPU ticks are cheap
-    /// enough to read on the spot. Refresh calls this directly, so the button
-    /// refetches without waiting for the timer.
+    /// The popup opened: the rows it already holds stay on screen at once,
+    /// and this asks for a fresh read now rather than at the next timer
+    /// tick, so fresh sizes follow within about a second.
+    func popupDidOpen() {
+        popupIsOpen = true
+        popupOpenedAwaitingRead = true
+        refresh()
+    }
+
+    /// The popup closed: the popup half of Watched ends on the next tick.
+    func popupDidClose() {
+        popupIsOpen = false
+        popupOpenedAwaitingRead = false
+    }
+
+    /// One three second tick. The totals and Total CPU Used are read on
+    /// every tick, so the Bar label stays live as today. Whether the tick
+    /// also reads the whole process list is MemoryCore's decision: the
+    /// rules for when to read are MemoryCore's, and this store only
+    /// tracks the facts it passes in (the popup state, the flag that the
+    /// popup opened awaiting a read, and the time of the last read),
+    /// plus the Wanted file's modification time and the newest Memory
+    /// Use Sample time, which the Wanted file and the record hold. The
+    /// process read runs off the main thread because a fresh `top`
+    /// sample costs about half a second; the totals and CPU ticks are
+    /// cheap enough to read on the spot. Refresh passes
+    /// `forceTopSample`, which reads the process list and a fresh `top`
+    /// sample without waiting for the decision.
     func refresh(forceTopSample: Bool = false) {
         snapshot.totals = LiveTotals.read()
         if let ticks = LiveCPU.read() {
             snapshot.totalCPUUsed = cpuSampler.sample(ticks)
         }
         guard !isRefreshInFlight else { return }
-        isRefreshInFlight = true
         let now = Date()
+        let decision = MemoryCore.decision(
+            at: now,
+            popupIsOpen: popupIsOpen,
+            popupOpened: popupOpenedAwaitingRead,
+            wantedModifiedAt: WantedFile.modificationTime(at: WantedFile.defaultURL),
+            lastProcessReadAt: lastProcessReadAt,
+            newestMemoryUseSampleAt: memoryUseRecord.newestMemoryUseSampleTime
+        )
+        guard forceTopSample || decision.readsProcesses else { return }
+        popupOpenedAwaitingRead = false
+        lastProcessReadAt = now
+        isRefreshInFlight = true
         let cached = topCache
         let force = forceTopSample
+        let maximumAge = decision.topMaximumAge
         Task { @MainActor in
-            let reading = await Self.read(cache: cached, at: now, force: force)
+            let reading = await Self.read(cache: cached, at: now, force: force, maximumAge: maximumAge)
             self.topCache = reading.cache
             self.snapshot.processes = reading.rows
             self.sizesAreApproximate = reading.top.isApproximate
@@ -98,11 +145,12 @@ final class MemoryStore: ObservableObject {
     nonisolated private static func read(
         cache: TopFootprintCache,
         at now: Date,
-        force: Bool
+        force: Bool,
+        maximumAge: TimeInterval
     ) async -> (cache: TopFootprintCache, top: TopMemorySample, rows: [MemoryProcess]) {
         await Task.detached(priority: .utility) {
             var cache = cache
-            let top = cache.sample(at: now, force: force) { LiveProcesses.topSample() }
+            let top = cache.sample(at: now, force: force, maximumAge: maximumAge) { LiveProcesses.topSample() }
             let rows = ProcessList.rows(from: LiveProcesses.readings(topSample: top))
             return (cache, top, rows)
         }.value

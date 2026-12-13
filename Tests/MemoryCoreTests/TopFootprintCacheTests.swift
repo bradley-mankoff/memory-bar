@@ -8,25 +8,68 @@ final class TopFootprintCacheTests: XCTestCase {
 
     func testSampleIsReusedWhileItIsFresh() {
         var cache = TopFootprintCache()
-        let first = cache.sample(at: start) {
+        _ = cache.sample(at: start) {
             TopMemorySample(footprints: [0: 20 * MemoryBytes.gigabyte])
         }
         let reused = cache.sample(at: start.addingTimeInterval(10)) {
             TopMemorySample(footprints: [0: 30 * MemoryBytes.gigabyte])
         }
-        XCTAssertEqual(first.footprints[0], 20 * MemoryBytes.gigabyte)
         XCTAssertEqual(reused.footprints[0], 20 * MemoryBytes.gigabyte)
     }
 
-    func testSampleIsReadAgainAfterTheMaximumAge() {
+    func testSampleIsReadAgainWhenItIs46SecondsOldAtThe45SecondLimit() {
         var cache = TopFootprintCache()
         _ = cache.sample(at: start) {
             TopMemorySample(footprints: [0: 20 * MemoryBytes.gigabyte])
         }
-        let refreshed = cache.sample(at: start.addingTimeInterval(TopFootprintCache.maximumAge + 1)) {
+        let refreshed = cache.sample(at: start.addingTimeInterval(46), maximumAge: 45) {
             TopMemorySample(footprints: [0: 30 * MemoryBytes.gigabyte])
         }
         XCTAssertEqual(refreshed.footprints[0], 30 * MemoryBytes.gigabyte)
+    }
+
+    func testSampleIsReusedForNineMinutesWhenTheAllowedAgeIsTenMinutes() {
+        var cache = TopFootprintCache()
+        _ = cache.sample(at: start) {
+            TopMemorySample(footprints: [0: 20 * MemoryBytes.gigabyte])
+        }
+        let reused = cache.sample(at: start.addingTimeInterval(9 * 60), maximumAge: 600) {
+            TopMemorySample(footprints: [0: 30 * MemoryBytes.gigabyte])
+        }
+        XCTAssertEqual(reused.footprints[0], 20 * MemoryBytes.gigabyte)
+    }
+
+    func testSampleIsReadAgainAfterTenMinutesWhenTheAllowedAgeIsTenMinutes() {
+        var cache = TopFootprintCache()
+        _ = cache.sample(at: start) {
+            TopMemorySample(footprints: [0: 20 * MemoryBytes.gigabyte])
+        }
+        let refreshed = cache.sample(at: start.addingTimeInterval(601), maximumAge: 600) {
+            TopMemorySample(footprints: [0: 30 * MemoryBytes.gigabyte])
+        }
+        XCTAssertEqual(refreshed.footprints[0], 30 * MemoryBytes.gigabyte)
+    }
+
+    func testSampleIsReusedWhenItIsExactly45SecondsOldAtTheWatchedLimit() {
+        var cache = TopFootprintCache()
+        _ = cache.sample(at: start) {
+            TopMemorySample(footprints: [0: 20 * MemoryBytes.gigabyte])
+        }
+        let reused = cache.sample(at: start.addingTimeInterval(45), maximumAge: 45) {
+            TopMemorySample(footprints: [0: 30 * MemoryBytes.gigabyte])
+        }
+        XCTAssertEqual(reused.footprints[0], 20 * MemoryBytes.gigabyte)
+    }
+
+    func testSampleIsReusedWhenItIsExactly600SecondsOldAtTheNotWatchedLimit() {
+        var cache = TopFootprintCache()
+        _ = cache.sample(at: start) {
+            TopMemorySample(footprints: [0: 20 * MemoryBytes.gigabyte])
+        }
+        let reused = cache.sample(at: start.addingTimeInterval(600), maximumAge: 600) {
+            TopMemorySample(footprints: [0: 30 * MemoryBytes.gigabyte])
+        }
+        XCTAssertEqual(reused.footprints[0], 20 * MemoryBytes.gigabyte)
     }
 
     func testRefreshForcesANewSample() {

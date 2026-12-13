@@ -49,6 +49,11 @@ public struct MemoryUseRecord: Sendable {
     /// The retained samples, oldest first.
     public var samples: [MemoryUseSample] { stored.map(\.sample) }
 
+    /// The time of the newest retained Memory Use Sample, or nil on an
+    /// empty record. The tick decision asks this instead of copying the
+    /// samples to find whether the next Memory Use Sample is due.
+    public var newestMemoryUseSampleTime: Date? { stored.last?.sample.time }
+
     /// Adds a sample of this reading when it is at least `sampleInterval`
     /// after the newest one, then drops samples older than `window` and trims
     /// the oldest samples until the record fits `maximumBytes`. Returns whether
