@@ -26,12 +26,22 @@ public struct MemoryUseRecord: Sendable {
     /// keeps the list of drops short while every several-GB drop survives.
     public static let significantDrop: UInt64 = MemoryBytes.gigabyte
 
-    /// A sample and the bytes its line takes in the file, kept together so
-    /// trimming to `maximumBytes` costs one subtraction per dropped sample
-    /// instead of re-encoding the whole record.
+    /// A sample, its encoded line and the bytes that line takes in the file.
+    /// The line is encoded once, when the sample is recorded, so trimming to
+    /// `maximumBytes` costs one subtraction per dropped sample and each save
+    /// appends the stored lines instead of re-encoding the whole record every
+    /// minute.
     private struct Entry: Sendable {
         var sample: MemoryUseSample
-        var lineBytes: Int
+        var line: Data
+        var lineBytes: Int { line.count + 1 }
+
+        /// Made from a sample alone: its line is encoded here and kept with
+        /// it, so the two cannot be paired with another sample's line.
+        init(_ sample: MemoryUseSample) {
+            self.sample = sample
+            line = sample.jsonLine
+        }
     }
 
     private var stored: [Entry] = []
@@ -42,7 +52,7 @@ public struct MemoryUseRecord: Sendable {
     /// and the record share the same size limit, so a file from an older or
     /// edited version is trimmed here rather than trusted.
     init(samples: [MemoryUseSample]) {
-        stored = samples.map { Entry(sample: $0, lineBytes: $0.jsonLineByteCount) }
+        stored = samples.map { Entry($0) }
         trimToMaximumBytes()
     }
 
@@ -78,7 +88,7 @@ public struct MemoryUseRecord: Sendable {
         guard let sample = MemoryUseSample(at: time, totals: totals, processes: processes) else {
             return false
         }
-        stored.append(Entry(sample: sample, lineBytes: sample.jsonLineByteCount))
+        stored.append(Entry(sample))
         let cutoff = time.addingTimeInterval(-Self.window)
         stored.removeAll { $0.sample.time <= cutoff }
         trimToMaximumBytes()
@@ -107,9 +117,9 @@ public struct MemoryUseRecord: Sendable {
     /// The file contents: one JSON object per line, oldest first, so a person
     /// or an agent can read the newest lines with `tail` without a decoder.
     func data() -> Data {
-        var data = Data()
+        var data = Data(capacity: stored.reduce(0) { $0 + $1.lineBytes })
         for entry in stored {
-            data.append(entry.sample.jsonLine)
+            data.append(entry.line)
             data.append(0x0A)
         }
         return data

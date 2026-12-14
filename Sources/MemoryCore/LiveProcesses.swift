@@ -27,10 +27,11 @@ public enum LiveProcesses {
     /// cached top sample's value otherwise; when neither source measured the
     /// pid the footprint is nil and the popup shows "Unavailable".
     public static func readings(topSample: TopMemorySample) -> [ProcessReading] {
-        pids().map { pid in
+        let namesByPid = displayNames()
+        return pids().map { pid in
             ProcessReading(
                 pid: pid,
-                displayName: displayName(of: pid),
+                displayName: namesByPid[pid],
                 executablePath: executablePath(of: pid),
                 registeredName: registeredName(of: pid),
                 footprintBytes: footprint(of: pid) ?? topSample.footprint(of: pid)
@@ -52,10 +53,20 @@ public enum LiveProcesses {
         return info.ri_phys_footprint
     }
 
-    /// The LaunchServices display name, which is the string Activity Monitor
-    /// shows, such as "Control Center" for ControlCenter.
-    public static func displayName(of pid: Int32) -> String? {
-        NSRunningApplication(processIdentifier: pid)?.localizedName
+    /// The LaunchServices display name of every running app, keyed by pid: the
+    /// string Activity Monitor shows, such as "Control Center" for ControlCenter.
+    /// Read in one call for the whole process list. Asking
+    /// `NSRunningApplication(processIdentifier:)` for each of the roughly 1,250
+    /// pids cost far more CPU per refresh; both calls read the same LaunchServices
+    /// list, so the names are the same.
+    public static func displayNames() -> [Int32: String] {
+        var names: [Int32: String] = [:]
+        for app in NSWorkspace.shared.runningApplications {
+            if let name = app.localizedName {
+                names[app.processIdentifier] = name
+            }
+        }
+        return names
     }
 
     /// The executable's full path, readable for every pid because the kernel
