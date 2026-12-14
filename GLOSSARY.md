@@ -81,5 +81,17 @@ The file `~/.local/state/bars/memory-bar.wanted`, whose modification time the Fa
 _Avoid_: Flag, lock
 
 **Watched**:
-memory-bar is Watched while its popup is open or its Wanted file was renewed less than a minute ago. While Watched memory-bar reads the totals, Total CPU Used, the Bar label and the process list every 15 seconds, and otherwise once a minute.
+memory-bar is Watched while its popup is open or its Wanted file was renewed less than a minute ago, the same rule bar-kit calls Looking. While Watched memory-bar reads the totals, Total CPU Used, the Bar label and the process list every 15 seconds, and otherwise once a minute.
 _Avoid_: Active, visible, open
+
+**Bar Snapshot**:
+One description of everything memory-bar shows, the Bar label, the figures and the process list, in bar-kit's `bar-snapshot/1` shape. bar-kit draws it in the menu bar and popup, and the Factory's status page draws the same one from the Snapshot file.
+_Avoid_: Snapshot alone, which the Memory Use Sample also avoids
+
+**Snapshot file**:
+The file `~/.local/state/bars/memory-bar.json`, which the running app replaces whole with its newest Bar Snapshot after each refresh. The status page only reads it.
+_Avoid_: State file, cache
+
+**memory-bar-snapshot**:
+The command at `~/.local/bin/memory-bar-snapshot` that takes one fresh reading and prints its Bar Snapshot, for a Mac where the app is not running or its Snapshot file is stale. It writes no file.
+_Avoid_: CLI, snapshot tool
