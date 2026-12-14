@@ -20,14 +20,21 @@ Each line holds `time`, `memoryUsed`, `appMemory`, `wiredMemory`, `compressed` a
 ./install.sh
 ```
 
-That builds the app with `swift build -c release`, installs it as
-`~/Applications/MemoryBar.app`, signs it ad hoc, and loads the login job
-`com.bradley-mankoff.memory-bar` from `~/Library/LaunchAgents`, which opens it at login and
-restarts it after a crash. It needs macOS 13 or later and a Swift toolchain
-(`xcode-select --install`).
+Installing goes through bar-kit's shared install script: `install.sh` resolves the
+package and runs bar-kit's `scripts/install-bar.sh`, which all three bars use. That
+builds the app in release, installs it as `~/Applications/MemoryBar.app`, signs it ad
+hoc, and loads the login job `com.bradley-mankoff.memory-bar` from
+`~/Library/LaunchAgents`, which opens it at login and restarts it after an unclean exit. It
+also puts the `memory-bar-snapshot` command in `~/.local/bin`, where the Factory's
+status page looks for it. That command takes one fresh reading and prints memory-bar's
+Bar Snapshot as JSON, for a Mac where the app is not running or its Snapshot file is
+stale; it writes no file. Running `./install.sh` again when nothing changed changes
+nothing and does not restart the running app. It needs macOS 13 or later and a Swift
+toolchain (`xcode-select --install`).
 
 To remove it, run `launchctl bootout gui/$(id -u)/com.bradley-mankoff.memory-bar`, then delete
-`~/Applications/MemoryBar.app` and `~/Library/LaunchAgents/com.bradley-mankoff.memory-bar.plist`.
+`~/Applications/MemoryBar.app`, `~/Library/LaunchAgents/com.bradley-mankoff.memory-bar.plist`
+and `~/.local/bin/memory-bar-snapshot`.
 
 ## Tests
 
