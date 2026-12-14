@@ -86,7 +86,7 @@ public enum LiveCPU {
 
 /// Turns successive tick readings into Total CPU Used for the store: the first
 /// reading reports the average since boot, and every later reading reports the
-/// window since the previous one, which is the three-second polling interval.
+/// window since the previous one, which is the interval between refreshes.
 public struct CPUUsageSampler: Equatable, Sendable {
     private var previous: CPUTicks?
     public private(set) var totalCPUUsed: Double = 0

@@ -2,14 +2,17 @@ import Foundation
 import XCTest
 
 /// The seam is installation: these tests run `install.sh` on a temporary Mac, with
-/// stand-ins on PATH for the three commands install reaches outside the checkout (the
-/// Swift toolchain, codesign and launchctl), and read back the app bundle, the login job
-/// and what install asked of launchd. Nothing here looks inside `install.sh`, and the
-/// live launchd is never called: the stand-in answers every `launchctl` call. The
-/// script runs from a copy in a temporary checkout, so the build it drives and the
-/// files it writes stay on the temporary Mac.
+/// stand-ins on PATH for the commands install reaches outside the checkout (the
+/// Swift toolchain, codesign and launchctl), and read back the app bundle, the login
+/// job, the memory-bar-snapshot command in ~/.local/bin and what install asked of
+/// launchd. Nothing here looks inside `install.sh`, and the live launchd is never
+/// called: the stand-in answers every `launchctl` call. The script runs from a copy
+/// in a temporary checkout, beside a copy of bar-kit's own `scripts/install-bar.sh`
+/// in the `.build/checkouts/bar-kit` folder `install.sh` resolves to, so the careful
+/// install steps bar-kit carries are the ones under test, not a stand-in for them.
+private let appName = "MemoryBar"
 private let label = "com.bradley-mankoff.memory-bar"
-private let oldLabel = "com.bradley-mankoff.memorybar"
+private let commandName = "memory-bar-snapshot"
 
 /// This file's folder, the package's, and the repo the package sits in.
 private let repoFolder = URL(fileURLWithPath: #filePath)
@@ -32,9 +35,22 @@ private func writeStandIn(at path: URL, _ body: String) throws {
     )
 }
 
-/// One temporary Mac: a HOME, a checkout holding this install's script, and a bin
-/// folder whose commands answer for the Swift toolchain, codesign and launchctl. A test
-/// reads the files install left in HOME and the log each stand-in wrote.
+/// Copies one script from the repo into the temporary checkout, executable, as
+/// install.sh and bar-kit's shared script both arrive there.
+private func copyScript(from source: URL, to destination: URL) throws {
+    try FileManager.default.createDirectory(
+        at: destination.deletingLastPathComponent(), withIntermediateDirectories: true
+    )
+    try FileManager.default.copyItem(at: source, to: destination)
+    try FileManager.default.setAttributes(
+        [.posixPermissions: 0o755], ofItemAtPath: destination.path
+    )
+}
+
+/// One temporary Mac: a HOME, a checkout holding this install's script (and bar-kit's
+/// shared script where `install.sh` runs it from), and a bin folder whose commands
+/// answer for the Swift toolchain, codesign and launchctl. A test reads the files
+/// install left in HOME and the log each stand-in wrote.
 private struct TemporaryMac {
     let root: URL
     let home: URL
@@ -54,22 +70,53 @@ private struct TemporaryMac {
         ] {
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         }
-        try FileManager.default.copyItem(
-            at: repoFolder.appendingPathComponent("install.sh"),
+        try copyScript(
+            from: repoFolder.appendingPathComponent("install.sh"),
             to: checkout.appendingPathComponent("install.sh")
         )
 
-        // Swift, as far as install can tell: a release build leaves the product in
-        // .build/release, where install copies it from. SWIFT_BUILD_FAILS makes a Mac that
-        // cannot build.
+        // bar-kit's shared script, where SwiftPM's resolve in install.sh leaves it:
+        // .build/checkouts/bar-kit inside the checkout the script builds. The copy in
+        // this repo's own .build is the one `swift test` resolved for this package.
+        let sharedScriptSource = repoFolder
+            .appendingPathComponent(".build/checkouts/bar-kit/scripts/install-bar.sh")
+        guard FileManager.default.fileExists(atPath: sharedScriptSource.path) else {
+            throw NSError(
+                domain: "InstallTests", code: 1,
+                userInfo: [NSLocalizedDescriptionKey:
+                    "bar-kit's shared install script is missing at \(sharedScriptSource.path); "
+                    + "run `swift package resolve` first"]
+            )
+        }
+        try copyScript(
+            from: sharedScriptSource,
+            to: checkout.appendingPathComponent(
+                ".build/checkouts/bar-kit/scripts/install-bar.sh"
+            )
+        )
+
+        // Swift, as far as install can tell: `package resolve` changes nothing (the
+        // checkout above already holds bar-kit), and a release build leaves each
+        // product where its --scratch-path says. SWIFT_PRODUCT is what the built
+        // binaries say, so a test can ask for a new build; SWIFT_BUILD_FAILS makes a
+        // Mac that cannot build.
         try writeStandIn(
             at: bin.appendingPathComponent("swift"),
             """
             printf '%s\\n' "$*" >> "\(logs.appendingPathComponent("swift").path)"
             [ -z "${SWIFT_BUILD_FAILS:-}" ] || exit 1
-            mkdir -p .build/release
-            printf '#!/bin/sh\\nexit 0\\n' > .build/release/MemoryBar
-            chmod +x .build/release/MemoryBar
+            scratchPath=
+            previousArgument=
+            for argument in "$@"; do
+            \tcase $previousArgument in --scratch-path) scratchPath=$argument ;; esac
+            \tpreviousArgument=$argument
+            done
+            [ -n "$scratchPath" ] || exit 0
+            mkdir -p "$scratchPath/release"
+            for product in \(appName) \(commandName); do
+            \tprintf '#!/bin/sh\\nexit 0\\n# %s %s\\n' "$product" "${SWIFT_PRODUCT:-first}" > "$scratchPath/release/$product"
+            \tchmod +x "$scratchPath/release/$product"
+            done
             """
         )
 
@@ -82,8 +129,9 @@ private struct TemporaryMac {
         )
 
         // launchd, as far as install can tell: a job it bootstraps is loaded until it
-        // is booted out, so a print says whether a label is loaded. The log is what
-        // install asked; the state file is what the Mac has loaded.
+        // is booted out, so a print says whether a label is loaded, and bootstrapping
+        // a job that is still loaded fails with 5, as real launchctl does. The log is
+        // what install asked; the state file is what the Mac has loaded.
         try writeStandIn(
             at: bin.appendingPathComponent("launchctl"),
             """
@@ -99,7 +147,8 @@ private struct TemporaryMac {
             \t;;
             bootstrap)
             \tlabel=$(basename "$3" .plist)
-            \tgrep -qxF "$label" "$loaded" || printf '%s\\n' "$label" >> "$loaded"
+            \tif grep -qxF "$label" "$loaded"; then exit 5; fi
+            \tprintf '%s\\n' "$label" >> "$loaded"
             \t;;
             bootout)
             \tlabel=$(label_of "$2")
@@ -133,7 +182,7 @@ private struct TemporaryMac {
         for (key, value) in environment { values[key] = value }
 
         let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/bin/bash")
+        process.executableURL = URL(fileURLWithPath: "/bin/sh")
         process.arguments = [checkout.appendingPathComponent("install.sh").path]
         process.currentDirectoryURL = home
         process.environment = values
@@ -162,10 +211,10 @@ private struct TemporaryMac {
         try String(contentsOf: file, encoding: .utf8)
     }
 
-    var app: URL { home.appendingPathComponent("Applications/MemoryBar.app") }
-    var binary: URL { app.appendingPathComponent("Contents/MacOS/MemoryBar") }
+    var app: URL { home.appendingPathComponent("Applications/\(appName).app") }
+    var binary: URL { app.appendingPathComponent("Contents/MacOS/\(appName)") }
     var jobPath: URL { home.appendingPathComponent("Library/LaunchAgents/\(label).plist") }
-    var oldJobPath: URL { home.appendingPathComponent("Library/LaunchAgents/\(oldLabel).plist") }
+    var installedCommand: URL { home.appendingPathComponent(".local/bin/\(commandName)") }
 
     /// The launchd domain the login job lives in: this user's GUI session.
     var launchdDomain: String { "gui/\(getuid())" }
@@ -174,22 +223,6 @@ private struct TemporaryMac {
     var loadedLabels: [String] {
         let text = (try? read(home.appendingPathComponent(loadedJobsFileName))) ?? ""
         return text.split(separator: "\n").map(String.init)
-    }
-
-    /// The plist the old login job name left on a Mac.
-    func writeEarlierPlist() throws {
-        try "the old login job\n".write(
-            to: oldJobPath, atomically: true, encoding: .utf8
-        )
-    }
-
-    /// The old login job loaded in the stand-in launchd, as it is on a Mac that
-    /// installed under the old name and has not logged out since.
-    func loadEarlierJob() throws {
-        try "\(oldLabel)\n".write(
-            to: home.appendingPathComponent(loadedJobsFileName),
-            atomically: true, encoding: .utf8
-        )
     }
 
     func remove() {
@@ -209,8 +242,8 @@ final class InstallTests: XCTestCase {
     }
 
     /// A Mac with no earlier install gets MemoryBar.app carrying the memory-bar
-    /// bundle id, and a login job carrying the same name.
-    func testFreshInstallWritesTheBundleIdAndLoginJobLabel() throws {
+    /// bundle id and no Dock icon, so the menu bar item is the app.
+    func testFreshInstallWritesTheAppWithTheBundleIdAndNoDockIcon() throws {
         let result = try mac.install()
 
         XCTAssertEqual(result.status, 0, result.output)
@@ -223,10 +256,42 @@ final class InstallTests: XCTestCase {
             info.contains("<key>CFBundleIdentifier</key><string>\(label)</string>"),
             "the bundle id is the login job's label"
         )
+        XCTAssertTrue(
+            info.contains("<key>LSUIElement</key><true/>"),
+            "no Dock icon: the menu bar item is the app"
+        )
+    }
+
+    /// A Mac with no earlier install gets a login job carrying the memory-bar
+    /// label, running the installed app.
+    func testFreshInstallWritesALoginJobThatRunsTheApp() throws {
+        let result = try mac.install()
+
+        XCTAssertEqual(result.status, 0, result.output)
         let job = try mac.read(mac.jobPath)
         XCTAssertTrue(
             job.contains("<key>Label</key><string>\(label)</string>"),
-            "and the login job carries the same name"
+            "the login job carries the bundle id as its label"
+        )
+        XCTAssertTrue(
+            job.contains("<string>\(mac.binary.path)</string>"),
+            "and the login job runs the installed app"
+        )
+    }
+
+    /// A Mac with no earlier install gets the built memory-bar-snapshot command
+    /// in ~/.local/bin, where the Factory's status page looks for it.
+    func testFreshInstallPutsTheMemoryBarSnapshotCommandInLocalBin() throws {
+        let result = try mac.install()
+
+        XCTAssertEqual(result.status, 0, result.output)
+        XCTAssertTrue(
+            FileManager.default.isExecutableFile(atPath: mac.installedCommand.path),
+            "\(commandName) is in ~/.local/bin"
+        )
+        XCTAssertTrue(
+            try mac.read(mac.installedCommand).contains("# \(commandName) first"),
+            "and it is the built command"
         )
     }
 
@@ -243,78 +308,54 @@ final class InstallTests: XCTestCase {
         XCTAssertEqual(mac.loadedLabels, [label])
     }
 
-    /// A Mac that installed under the old name has one menu bar item when install runs:
-    /// the old job is stopped, so only the memory-bar job stays loaded.
-    func testInstallingOverALoadedOldLoginJobStopsIt() throws {
-        try mac.writeEarlierPlist()
-        try mac.loadEarlierJob()
+    /// Running install again when nothing changed changes nothing: the same job,
+    /// the same installed binary and command, no new signing, and the running job
+    /// is not stopped or started again.
+    func testSecondInstallOfAnUnchangedBuildChangesNothingAndDoesNotRestartTheJob() throws {
+        XCTAssertEqual(try mac.install().status, 0)
+        let jobAfterFirst = try mac.read(mac.jobPath)
+        let binaryAfterFirst = try mac.read(mac.binary)
+        let commandAfterFirst = try mac.read(mac.installedCommand)
+        let bootoutCalls = try mac.launchctlCalls("bootout")
+        let bootstrapCalls = try mac.launchctlCalls("bootstrap")
+        let signCalls = try mac.calls("codesign")
 
-        let result = try mac.install()
+        let second = try mac.install()
 
-        XCTAssertEqual(result.status, 0, result.output)
-        XCTAssertTrue(
-            try mac.launchctlCalls("bootout").contains(
-                "bootout \(mac.launchdDomain)/\(oldLabel)"
-            ),
-            "the \(oldLabel) login job is stopped"
-        )
+        XCTAssertEqual(second.status, 0, second.output)
+        XCTAssertEqual(try mac.read(mac.jobPath), jobAfterFirst, "the second install writes the same job")
+        XCTAssertEqual(try mac.read(mac.binary), binaryAfterFirst, "and leaves the installed binary alone")
         XCTAssertEqual(
-            mac.loadedLabels, [label],
-            "and the memory-bar job is the one launchd has loaded"
+            try mac.read(mac.installedCommand), commandAfterFirst,
+            "and leaves the installed command alone"
         )
+        XCTAssertEqual(try mac.calls("codesign"), signCalls, "and the app is not signed again")
+        XCTAssertEqual(try mac.launchctlCalls("bootout"), bootoutCalls, "and no job is stopped")
+        XCTAssertEqual(try mac.launchctlCalls("bootstrap"), bootstrapCalls, "and no job is loaded again")
+        XCTAssertEqual(mac.loadedLabels, [label], "the job stays loaded, running")
     }
 
-    /// The old job's plist goes as well, so it does not come back at the next login,
-    /// and the memory-bar job's plist is written in its place.
-    func testInstallingOverALoadedOldLoginJobDeletesItsPlist() throws {
-        try mac.writeEarlierPlist()
-        try mac.loadEarlierJob()
-
-        let result = try mac.install()
-
-        XCTAssertEqual(result.status, 0, result.output)
-        XCTAssertFalse(
-            FileManager.default.fileExists(atPath: mac.oldJobPath.path),
-            "its plist is deleted, so it does not come back at login"
-        )
-        XCTAssertTrue(
-            FileManager.default.fileExists(atPath: mac.jobPath.path),
-            "with its login job's plist written"
-        )
-    }
-
-    /// The old job's plist on its own also goes: a job launchd has not loaded yet this
-    /// login would still be loaded at the next login if its plist stayed.
-    func testInstallingOverAnOldPlistWithNoLoadedJobDeletesThePlist() throws {
-        try mac.writeEarlierPlist()
-
-        let result = try mac.install()
-
-        XCTAssertEqual(result.status, 0, result.output)
-        XCTAssertFalse(
-            FileManager.default.fileExists(atPath: mac.oldJobPath.path),
-            "the old plist is deleted"
-        )
-        XCTAssertEqual(mac.loadedLabels, [label])
-    }
-
-    /// The old install goes only once the build has succeeded, so a Mac that cannot
-    /// build keeps the menu bar item it has.
-    func testABuildThatFailsLeavesTheOldJobAndItsPlistAlone() throws {
-        try mac.writeEarlierPlist()
-        try mac.loadEarlierJob()
-
+    /// A Mac that cannot build keeps what it has: a failed build installs no app,
+    /// no login job and no command, and asks launchd for nothing.
+    func testABuildThatFailsInstallsNothing() throws {
         let result = try mac.installWithFailingBuild()
 
         XCTAssertNotEqual(result.status, 0, result.output)
-        XCTAssertTrue(
-            FileManager.default.fileExists(atPath: mac.oldJobPath.path),
-            "the old plist stays"
+        XCTAssertFalse(
+            FileManager.default.fileExists(atPath: mac.binary.path),
+            "no app binary is installed"
         )
-        XCTAssertEqual(mac.loadedLabels, [oldLabel], "and the old job stays loaded")
+        XCTAssertFalse(
+            FileManager.default.fileExists(atPath: mac.jobPath.path),
+            "no login job is written"
+        )
+        XCTAssertFalse(
+            FileManager.default.fileExists(atPath: mac.installedCommand.path),
+            "no \(commandName) is installed"
+        )
         XCTAssertTrue(
             try mac.launchctlCalls("bootstrap").isEmpty,
-            "and no new job is loaded"
+            "and no job is loaded"
         )
     }
 }

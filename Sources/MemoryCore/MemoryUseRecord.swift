@@ -5,8 +5,8 @@ import Foundation
 /// still be traced after the process that released the memory has exited.
 public struct MemoryUseRecord: Sendable {
     /// Samples closer together than this are the same reading for a record
-    /// that answers minute-scale questions; the app refreshes every three
-    /// seconds and this keeps the write to one a minute.
+    /// that answers minute-scale questions; the app refreshes every fifteen
+    /// or sixty seconds and this keeps the write to one a minute.
     public static let sampleInterval: TimeInterval = 60
 
     /// How far back the record answers: the last day.
@@ -50,7 +50,7 @@ public struct MemoryUseRecord: Sendable {
     public var samples: [MemoryUseSample] { stored.map(\.sample) }
 
     /// The time of the newest retained Memory Use Sample, or nil on an
-    /// empty record. The tick decision asks this instead of copying the
+    /// empty record. The refresh decision asks this instead of copying the
     /// samples to find whether the next Memory Use Sample is due.
     public var newestMemoryUseSampleTime: Date? { stored.last?.sample.time }
 
