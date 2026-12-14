@@ -41,7 +41,7 @@ struct ContentView: View {
     }
 
     private var totalsSection: some View {
-        let totals = store.snapshot.totals
+        let totals = store.reading.totals
         return VStack(alignment: .leading, spacing: 4) {
             totalsRow("Memory Used", MemoryFormat.bytes(totals.memoryUsed), emphasized: true)
             totalsRow("Physical Memory", MemoryFormat.bytes(totals.physicalMemory))
@@ -50,7 +50,7 @@ struct ContentView: View {
             totalsRow("App Memory", MemoryFormat.bytes(totals.appMemory))
             totalsRow("Wired Memory", MemoryFormat.bytes(totals.wiredMemory))
             totalsRow("Compressed", MemoryFormat.bytes(totals.compressed))
-            totalsRow("Total CPU Used", MemoryFormat.percent(store.snapshot.totalCPUUsed))
+            totalsRow("Total CPU Used", MemoryFormat.percent(store.reading.totalCPUUsed))
         }
     }
 

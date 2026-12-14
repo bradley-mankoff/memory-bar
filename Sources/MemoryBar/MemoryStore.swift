@@ -5,7 +5,7 @@ import MemoryCore
 
 @MainActor
 final class MemoryStore: ObservableObject {
-    @Published private(set) var snapshot = MemorySnapshot(
+    @Published private(set) var reading = MemoryReading(
         totals: LiveTotals.read(),
         totalCPUUsed: 0,
         processes: []
@@ -55,20 +55,20 @@ final class MemoryStore: ObservableObject {
     }
 
     var barLabel: String {
-        BarLabel.text(used: snapshot.totals.memoryUsed, totalCPUUsed: snapshot.totalCPUUsed)
+        BarLabel.text(used: reading.totals.memoryUsed, totalCPUUsed: reading.totalCPUUsed)
     }
 
     var barColor: MemoryColor {
         MemoryColor(
-            forUsedMemory: snapshot.totals.memoryUsed,
-            physicalMemory: snapshot.totals.physicalMemory
+            forUsedMemory: reading.totals.memoryUsed,
+            physicalMemory: reading.totals.physicalMemory
         )
     }
 
     /// The ranked rows narrowed by the Search field. The rows arrive already
     /// largest first, so a keystroke only filters them and never re-sorts.
     var visibleProcesses: [MemoryProcess] {
-        ProcessList.filtered(snapshot.processes, search: searchText)
+        ProcessList.filtered(reading.processes, search: searchText)
     }
 
     /// The popup opened: the rows it already holds stay on screen at once,
@@ -116,9 +116,9 @@ final class MemoryStore: ObservableObject {
             newestMemoryUseSampleAt: memoryUseRecord.newestMemoryUseSampleTime
         )
         if forceTopSample || decision.readsTotals {
-            snapshot.totals = LiveTotals.read()
+            reading.totals = LiveTotals.read()
             if let ticks = LiveCPU.read() {
-                snapshot.totalCPUUsed = cpuSampler.sample(ticks)
+                reading.totalCPUUsed = cpuSampler.sample(ticks)
             }
             lastTotalsReadAt = now
             publishBarLabelImageIfChanged()
@@ -134,7 +134,7 @@ final class MemoryStore: ObservableObject {
         Task { @MainActor in
             let reading = await Self.read(cache: cached, at: now, force: force, maximumAge: maximumAge)
             self.topCache = reading.cache
-            self.snapshot.processes = reading.rows
+            self.reading.processes = reading.rows
             self.sizesAreApproximate = reading.top.isApproximate
             self.hasReadProcesses = true
             self.lastUpdated = Date()
@@ -162,8 +162,8 @@ final class MemoryStore: ObservableObject {
     private func recordMemoryUse(at time: Date) {
         guard memoryUseRecord.record(
             at: time,
-            totals: snapshot.totals,
-            processes: snapshot.processes
+            totals: reading.totals,
+            processes: reading.processes
         ) else { return }
         let record = memoryUseRecord
         let url = MemoryUseRecordFile.defaultURL

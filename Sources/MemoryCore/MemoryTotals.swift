@@ -45,7 +45,7 @@ public struct MemoryTotals: Equatable, Sendable {
 
 /// One reading of the Mac: the live Memory tab totals, live Total CPU Used as
 /// a fraction, and the process rows.
-public struct MemorySnapshot: Equatable, Sendable {
+public struct MemoryReading: Equatable, Sendable {
     public var totals: MemoryTotals
     public var totalCPUUsed: Double
     public var processes: [MemoryProcess]
