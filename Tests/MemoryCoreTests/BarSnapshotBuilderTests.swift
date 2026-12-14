@@ -9,13 +9,14 @@ import MemoryCore
 /// never how the reading was taken.
 final class BarSnapshotBuilderTests: XCTestCase {
     private let generatedAt = Date(timeIntervalSince1970: 1_800_000_000)
-    /// 14:02:31 on the test Mac's local calendar, so the expected subtitle is
-    /// the literal the Spec names whatever time zone the Mac is in.
-    private var processesReadAt: Date {
-        Calendar.current.date(
-            from: DateComponents(year: 2026, month: 12, day: 13, hour: 14, minute: 2, second: 31)
-        )!
-    }
+    /// The locale and time zone every fixture build names, so the "Read"
+    /// subtitle below is a fixed literal whatever locale or time zone the
+    /// test Mac is in: en_US wording at UTC.
+    private let readLocale = Locale(identifier: "en_US")
+    private let readTimeZone = TimeZone(secondsFromGMT: 0)!
+    /// 14:02:31 UTC on 2026-12-13, which en_US writes as "2:02:31 PM" —
+    /// the same time style bar-kit's "Updated" line uses.
+    private let processesReadAt = Date(timeIntervalSince1970: 1_797_170_551)
 
     /// This file's folder, the test target's, and the package's (the same
     /// three steps InstallTests takes from its file to the repo folder).
@@ -155,7 +156,8 @@ final class BarSnapshotBuilderTests: XCTestCase {
     func testSubtitleSaysWhenTheProcessListWasRead() throws {
         let section = try listSection(build(processesReadAt: processesReadAt))
 
-        XCTAssertEqual(section.subtitle, "Read 14:02:31")
+        // The space before PM is the narrow no-break space en_US puts there.
+        XCTAssertEqual(section.subtitle, "Read 2:02:31\u{202F}PM")
     }
 
     func testSubtitleSaysReadingProcessesBeforeTheFirstRead() throws {
@@ -218,7 +220,9 @@ final class BarSnapshotBuilderTests: XCTestCase {
             sizesAreApproximate: sizesAreApproximate,
             processesReadAt: processesReadAt ?? self.processesReadAt,
             generatedAt: generatedAt,
-            refreshSeconds: refreshSeconds
+            refreshSeconds: refreshSeconds,
+            locale: readLocale,
+            timeZone: readTimeZone
         )
     }
 
@@ -250,14 +254,6 @@ final class BarSnapshotBuilderTests: XCTestCase {
         guard case .figures(let section) = snapshot.sections.first else {
             XCTFail("the first section is not the figures section")
             throw NSError(domain: "BarSnapshotBuilderTests", code: 1)
-        }
-        return section
-    }
-
-    private func listSection(_ snapshot: Snapshot) throws -> ListSection {
-        guard case .list(let section) = snapshot.sections.last else {
-            XCTFail("the last section is not the list section")
-            throw NSError(domain: "BarSnapshotBuilderTests", code: 2)
         }
         return section
     }

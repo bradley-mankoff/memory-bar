@@ -8,6 +8,12 @@ memory footprint, largest first, with a search field that filters by process nam
 no root: per-process footprints come from `proc_pid_rusage` for the user's own processes and
 from `top` for the rest. `GLOSSARY.md` defines each number the way Activity Monitor does.
 
+## Drawing through bar-kit, and the Snapshot file
+
+memory-bar draws its Bar label and its popup through bar-kit, the shared toolkit behind all three bars. After each refresh the app builds one Bar Snapshot — the Bar label, the eight figures and the process list in bar-kit's `bar-snapshot/1` shape — and hands that same value to bar-kit's model. bar-kit's `BarLabelView` draws the Bar label in its pressure color and its `BarPopupView` draws the figures, the searchable process list, the "Sizes approximate" note and the "Updated" line, with memory-bar's own Refresh and Quit buttons in its footer, so the popup looks like the usage-bar and archon-bar popups. The popup also shows when the process list was read, as its subtitle's "Read <time>" line.
+
+The app also saves that Bar Snapshot whole to the Snapshot file, `~/.local/state/bars/memory-bar.json`, replacing the file after every refresh. The Factory's status page reads only that file and draws the same Bar Snapshot there, so the menu and the page always show the same text. The running app is the file's only writer. For a Mac where the app is not running or the file is stale, the `memory-bar-snapshot` command installs to `~/.local/bin` and prints one fresh Bar Snapshot; see Install below.
+
 ## Memory use record
 
 The app samples Memory Used and the ten largest processes by Memory footprint about once a minute. It keeps the last 24 hours in `~/Library/Application Support/MemoryBar/memory-use.jsonl`, one JSON object per line, oldest first, capped at 2 MiB so the window outlives a restart without growing without bound.

@@ -20,7 +20,7 @@ let package = Package(
         ),
         .executableTarget(
             name: "MemoryBar",
-            dependencies: ["MemoryCore", .product(name: "BarSnapshot", package: "bar-kit")],
+            dependencies: ["MemoryCore", .product(name: "BarSnapshot", package: "bar-kit"), .product(name: "BarKitUI", package: "bar-kit")],
             path: "Sources/MemoryBar"
         ),
         .executableTarget(
@@ -30,7 +30,7 @@ let package = Package(
         ),
         .testTarget(
             name: "MemoryCoreTests",
-            dependencies: ["MemoryCore", .product(name: "BarSnapshot", package: "bar-kit")],
+            dependencies: ["MemoryCore", .product(name: "BarSnapshot", package: "bar-kit"), .product(name: "BarKitUI", package: "bar-kit")],
             path: "Tests/MemoryCoreTests"
         ),
         .testTarget(name: "InstallTests", dependencies: [], path: "Tests/InstallTests"),

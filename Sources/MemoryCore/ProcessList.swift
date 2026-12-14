@@ -1,12 +1,11 @@
-/// The Memory tab's process list. Largest Memory footprint first, narrowed by
-/// a case insensitive substring of Process Name in the way Activity Monitor's
-/// Search field works; filtering never changes the order.
+/// The popup's process list: largest Memory footprint first. Narrowing
+/// the list by the popup's Search field is bar-kit's affair now — its model
+/// filters the rows of the Bar Snapshot it draws — so this module only ranks.
 public enum ProcessList {
     /// The rows the popup lists: live readings named the way Activity Monitor
-    /// names them, ranked largest Memory footprint first. Ranking happens here
-    /// once per refresh, so a Search keystroke only filters.
-    public static func rows(from readings: [ProcessReading], search: String = "") -> [MemoryProcess] {
-        ranked(readings.map(row(from:)), search: search)
+    /// names them, ranked largest Memory footprint first.
+    public static func rows(from readings: [ProcessReading]) -> [MemoryProcess] {
+        ranked(readings.map(row(from:)))
     }
 
     /// One live reading as a popup row.
@@ -18,15 +17,8 @@ public enum ProcessList {
         )
     }
 
-    public static func ranked(_ processes: [MemoryProcess], search: String = "") -> [MemoryProcess] {
-        filtered(processes.sorted(by: precedes), search: search)
-    }
-
-    /// The rows that match Search, keeping the order they were ranked in.
-    public static func filtered(_ processes: [MemoryProcess], search: String) -> [MemoryProcess] {
-        let needle = search.lowercased()
-        guard !needle.isEmpty else { return processes }
-        return processes.filter { $0.name.lowercased().contains(needle) }
+    public static func ranked(_ processes: [MemoryProcess]) -> [MemoryProcess] {
+        processes.sorted(by: precedes)
     }
 
     /// Largest first, rows no source could measure last, then by name and pid

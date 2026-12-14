@@ -1,7 +1,8 @@
 import AppKit
+import BarKitUI
 import BarSnapshot
+import Combine
 import Foundation
-import SwiftUI
 import MemoryCore
 
 /// The two readings bar-kit's RefreshSchedule polls while it waits — whether
@@ -9,7 +10,10 @@ import MemoryCore
 /// from whatever thread its wait runs on, while the popup and the workspace
 /// notices report them from the main thread, so they sit behind a lock
 /// rather than on the main actor: a reading taken off the main actor must
-/// never race the main thread's writes.
+/// never race the main thread's writes. The popup-open reading is filled on
+/// the main thread from bar-kit's `BarSnapshotModel` (see the sink in
+/// `MemoryStore.init`): the model is not Sendable, so the schedule must
+/// never read it directly off the main thread.
 private final class RefreshSignals: @unchecked Sendable {
     private let lock = NSLock()
     private var popupOpen = false
@@ -34,26 +38,31 @@ private final class RefreshSignals: @unchecked Sendable {
     }
 }
 
+/// Not an `ObservableObject`: nothing publishes from the store any
+/// more — bar-kit's model is the published value the views observe —
+/// so conforming would be a shell with no publisher behind it.
 @MainActor
-final class MemoryStore: ObservableObject {
+final class MemoryStore {
     /// The Source bar-kit names this Bar by, for its schedule and its
     /// Wanted file.
     private static let source = "memory-bar"
 
-    @Published private(set) var reading = MemoryReading(
-        totals: LiveTotals.read(),
-        totalCPUUsed: 0,
-        processes: []
-    )
-    @Published var searchText = ""
-    @Published private(set) var lastUpdated = Date()
-    /// True once the first live reading has replaced the empty sample rows.
-    @Published private(set) var hasReadProcesses = false
-    @Published private(set) var sizesAreApproximate = false
-    /// The Bar label image the menu bar shows. Replaced only when the
-    /// label's text or colour changes, because macOS redraws the menu bar
-    /// item once per display when its image changes.
-    @Published private(set) var barLabelImage = NSImage()
+    /// The latest reading, kept only to build the next Bar Snapshot.
+    /// Nothing in the UI reads it any more — bar-kit draws from the model —
+    /// so it is a plain private var: publishing it would re-run the App's
+    /// Scene body on every refresh for no reader.
+    private var reading: MemoryReading
+
+    /// The one model bar-kit draws the Bar label and the popup from:
+    /// created with the first Bar Snapshot taken at launch, so the menu
+    /// bar is never blank, and handed each new Bar Snapshot after every
+    /// refresh — the same value saved to the Snapshot file, so the menu
+    /// and the status page show the same text. The model also owns the
+    /// popup's Search field text and filtering. Its published `isPopupOpen` is
+    /// mirrored into the refresh signals on the main thread (see `init`),
+    /// so the schedule's popup-open reading comes from the model without
+    /// the schedule ever touching the non-Sendable model off that thread.
+    let snapshotModel: BarSnapshotModel
 
     private var cpuSampler = CPUUsageSampler()
     private var topCache = TopFootprintCache()
@@ -64,18 +73,22 @@ final class MemoryStore: ObservableObject {
     /// that does not read the process list keeps this time in its Bar
     /// Snapshot beside the last list.
     private var lastProcessReadAt: Date?
+    /// Whether some sizes in the last list read came from `top`, which the
+    /// Bar Snapshot says with its "Sizes approximate" note. Kept between
+    /// refreshes for the refreshes that do not read a fresh list.
+    private var sizesAreApproximate = false
     /// Whether any refresh has run since launch. The first one reads the
     /// process list even when a fresh Memory Use Sample from before the
     /// relaunch would otherwise excuse it, because no list is in hand yet.
     private var hasRefreshed = false
-    /// The Bar label text and colour currently shown, so a refresh whose
-    /// label is unchanged publishes no new image.
-    private var displayedBarLabel = DisplayedBarLabel()
     /// The Snapshot file the app replaces whole after every refresh, and
     /// the Wanted file it reads to decide whether memory-bar is Watched.
     private let snapshotFile = SnapshotFile()
     /// The popup-open and displays-asleep readings the schedule polls.
     private let signals = RefreshSignals()
+    /// The subscription mirroring the model's `isPopupOpen` into the
+    /// signals, kept so the mirror lives as long as the store.
+    private var popupOpenSubscription: AnyCancellable?
     /// The workspace notices this store watches, kept so they can be
     /// removed when the store goes.
     private var watching: [NSObjectProtocol] = []
@@ -83,7 +96,38 @@ final class MemoryStore: ObservableObject {
     private var scheduleTask: Task<Void, Never>?
 
     init() {
+        // The first Bar Snapshot, taken at launch from the opening
+        // reading, so the Bar label bar-kit draws is never blank while
+        // the first refresh reads the process list. Its sampler is a
+        // throwaway copy, not kept as `cpuSampler`: keeping it would
+        // make the first scheduled refresh measure Total CPU Used over
+        // the milliseconds since launch, quantised to 10 ms ticks,
+        // instead of the average since boot the fresh sampler reports.
+        var sampler = CPUUsageSampler()
+        let initialReading = MemoryReading(
+            totals: LiveTotals.read(),
+            totalCPUUsed: Self.totalCPUUsed(using: &sampler),
+            processes: []
+        )
+        reading = initialReading
+        let firstSnapshot = BarSnapshotBuilder.make(
+            reading: initialReading,
+            sizesAreApproximate: false,
+            processesReadAt: nil,
+            generatedAt: Date(),
+            refreshSeconds: Int(RefreshSchedule.intervalWhileNotLooking)
+        )
+        snapshotModel = BarSnapshotModel(snapshot: firstSnapshot)
+
         let signals = self.signals
+        // Fill the schedule's popup-open reading from the model, on the
+        // main thread where the popup view publishes `isPopupOpen`. The
+        // lock-guarded mirror is what the schedule polls off the main
+        // thread; the model itself is never read there.
+        popupOpenSubscription = snapshotModel.$isPopupOpen.sink { [signals] isOpen in
+            signals.setPopupOpen(isOpen)
+        }
+
         // The displays-asleep reading comes from the workspace's screen
         // sleep and wake notices: nobody can see the menu bar while the
         // displays sleep, and bar-kit's schedule refreshes not at all then,
@@ -104,8 +148,10 @@ final class MemoryStore: ObservableObject {
         // own timer: every 15 seconds while Watched, every 60 seconds
         // otherwise, at once when someone starts looking, and not at all
         // while the displays sleep. The schedule reads Watched itself
-        // from the popup-open signal below and the Wanted file through
-        // SnapshotFile, so memory-bar keeps no reader of that file.
+        // from the popup-open reading mirrored from the model and the
+        // Wanted file through SnapshotFile, so memory-bar keeps no reader
+        // of that file and no popup-open tracking of its own beyond that
+        // mirror.
         let schedule = RefreshSchedule(
             source: Self.source,
             snapshotFile: snapshotFile,
@@ -126,36 +172,6 @@ final class MemoryStore: ObservableObject {
         }
     }
 
-    var barLabel: String {
-        BarLabel.text(used: reading.totals.memoryUsed, totalCPUUsed: reading.totalCPUUsed)
-    }
-
-    var barColor: MemoryColor {
-        MemoryColor(
-            forUsedMemory: reading.totals.memoryUsed,
-            physicalMemory: reading.totals.physicalMemory
-        )
-    }
-
-    /// The ranked rows narrowed by the Search field. The rows arrive already
-    /// largest first, so a keystroke only filters them and never re-sorts.
-    var visibleProcesses: [MemoryProcess] {
-        ProcessList.filtered(reading.processes, search: searchText)
-    }
-
-    /// The popup opened: the rows it already holds stay on screen at once.
-    /// No read starts here, because the schedule notices the popup-open
-    /// signal within a second and refreshes at once when Looking starts.
-    func popupDidOpen() {
-        signals.setPopupOpen(true)
-    }
-
-    /// The popup closed: the popup half of Watched ends, and the schedule
-    /// returns to its sixty-second wait at the next refresh.
-    func popupDidClose() {
-        signals.setPopupOpen(false)
-    }
-
     /// One refresh, on bar-kit's schedule or from the popup's Refresh
     /// button. Every refresh reads the totals and Total CPU Used, which
     /// are cheap. MemoryCore's decision says whether this refresh also
@@ -167,8 +183,10 @@ final class MemoryStore: ObservableObject {
     /// and its read time in the Bar Snapshot it saves. The process read
     /// runs off the main thread because a fresh `top` sample costs about
     /// half a second. After the reading is in hand, the Bar Snapshot is
-    /// built by MemoryCore's builder and saved whole to the Snapshot file
-    /// for the status page.
+    /// built by MemoryCore's builder, handed to bar-kit's model for the
+    /// menu bar and popup to draw, and saved whole to the Snapshot file
+    /// for the status page: one value, so the menu and the page cannot
+    /// differ.
     func refresh(forceTopSample: Bool = false) async {
         guard !isRefreshInFlight else { return }
         isRefreshInFlight = true
@@ -177,7 +195,7 @@ final class MemoryStore: ObservableObject {
         let now = Date()
         let isWatched = snapshotFile.isLooking(
             source: Self.source,
-            popupOpen: signals.isPopupOpen,
+            popupOpen: snapshotModel.isPopupOpen,
             now: now
         )
         let decision = MemoryCore.decision(
@@ -189,10 +207,7 @@ final class MemoryStore: ObservableObject {
         hasRefreshed = true
 
         reading.totals = LiveTotals.read()
-        if let ticks = LiveCPU.read() {
-            reading.totalCPUUsed = cpuSampler.sample(ticks)
-        }
-        publishBarLabelImageIfChanged()
+        reading.totalCPUUsed = Self.totalCPUUsed(using: &cpuSampler)
 
         if forceTopSample || decision.readsProcesses {
             lastProcessReadAt = now
@@ -206,8 +221,6 @@ final class MemoryStore: ObservableObject {
             topCache = result.cache
             reading.processes = result.rows
             sizesAreApproximate = result.top.isApproximate
-            hasReadProcesses = true
-            lastUpdated = Date()
             recordMemoryUse(at: now)
         }
 
@@ -222,21 +235,11 @@ final class MemoryStore: ObservableObject {
                     : RefreshSchedule.intervalWhileNotLooking
             )
         )
+        snapshotModel.setSnapshot(snapshot)
         let snapshotFile = self.snapshotFile
         await Task.detached(priority: .utility) {
             try? snapshotFile.write(snapshot)
         }.value
-    }
-
-    /// Publishes a new Bar label image only when the label's text or
-    /// colour differs from the one shown, so an unchanged label leaves the
-    /// menu bar item undrawn.
-    private func publishBarLabelImageIfChanged() {
-        let text = barLabel
-        let color = barColor
-        if displayedBarLabel.update(text: text, color: color) {
-            barLabelImage = BarLabelImage.make(text: text, color: color)
-        }
     }
 
     /// Stores one sample of the totals and the top processes when the record is
@@ -257,6 +260,14 @@ final class MemoryStore: ObservableObject {
         Task.detached(priority: .utility) {
             try? MemoryUseRecordFile.save(record, to: url)
         }
+    }
+
+    /// Total CPU Used from one tick reading through `sampler`, or the
+    /// sampler's last figure when no tick reading is available, so an
+    /// opening reading and a refresh sample it the same way.
+    private static func totalCPUUsed(using sampler: inout CPUUsageSampler) -> Double {
+        guard let ticks = LiveCPU.read() else { return sampler.totalCPUUsed }
+        return sampler.sample(ticks)
     }
 
     /// Reads the process table on a background thread. Only Sendable values

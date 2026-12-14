@@ -22,12 +22,18 @@ public enum BarSnapshotBuilder {
     /// - `generatedAt`: when this Bar Snapshot was made.
     /// - `refreshSeconds`: the refresh interval in force — 15 while Watched,
     ///   60 otherwise.
+    /// - `locale` and `timeZone`: the wording and timeline the "Read" line
+    ///   uses. They default to the Mac's own, so the line reads in the same
+    ///   style as bar-kit's "Updated" line beside it, and a caller (a test)
+    ///   may name its own to pin the wording.
     public static func make(
         reading: MemoryReading,
         sizesAreApproximate: Bool,
         processesReadAt: Date?,
         generatedAt: Date,
-        refreshSeconds: Int
+        refreshSeconds: Int,
+        locale: Locale = .current,
+        timeZone: TimeZone = .current
     ) -> Snapshot {
         Snapshot(
             source: "memory-bar",
@@ -55,7 +61,7 @@ public enum BarSnapshotBuilder {
                 .list(ListSection(
                     id: "processes",
                     title: "Processes",
-                    subtitle: subtitle(processesReadAt: processesReadAt),
+                    subtitle: subtitle(processesReadAt: processesReadAt, locale: locale, timeZone: timeZone),
                     searchable: true,
                     searchColumn: "name",
                     note: sizesAreApproximate ? "Sizes approximate" : nil,
@@ -121,14 +127,15 @@ public enum BarSnapshotBuilder {
         )
     }
 
-    /// When the list was read, as "Read 14:02:31" in the Mac's local time, or
-    /// "Reading processes…" before the first read.
-    private static func subtitle(processesReadAt: Date?) -> String {
+    /// When the list was read, as "Read <time>" in the Mac's own time style
+    /// (the same `date: .omitted, time: .standard` bar-kit's "Updated" line),
+    /// or "Reading processes…" before the first read.
+    private static func subtitle(processesReadAt: Date?, locale: Locale, timeZone: TimeZone) -> String {
         guard let processesReadAt else { return "Reading processes\u{2026}" }
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.dateFormat = "HH:mm:ss"
-        return "Read \(formatter.string(from: processesReadAt))"
+        var style = Date.FormatStyle(date: .omitted, time: .standard)
+        style.locale = locale
+        style.timeZone = timeZone
+        return "Read \(processesReadAt.formatted(style))"
     }
 }
 
