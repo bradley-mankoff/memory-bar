@@ -51,9 +51,6 @@ public struct MemoryUseSample: Codable, Equatable, Sendable {
         return (try? encoder.encode(self)) ?? Data()
     }
 
-    /// The bytes this sample takes on a record line, including its newline.
-    var jsonLineByteCount: Int { jsonLine.count + 1 }
-
     /// The sample one record line holds, or nil when the line is not a sample.
     /// The decoder's date setting sits beside `jsonLine`'s so the line format
     /// is stated once and the reading and the writing cannot drift apart.

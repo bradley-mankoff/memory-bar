@@ -36,6 +36,18 @@ final class LiveProcessesTests: XCTestCase {
         XCTAssertGreaterThan(try XCTUnwrap(windowServer.footprintBytes), 0)
     }
 
+    func testFinderRowIsNamedAsActivityMonitorShowsIt() throws {
+        // Finder runs on every desktop Mac, and Activity Monitor names it "Finder".
+        // An empty top sample is enough: this test checks the name, not a
+        // footprint, so it runs no `top`.
+        let readings = LiveProcesses.readings(topSample: TopMemorySample(footprints: [:]))
+        let finder = try XCTUnwrap(
+            readings.first { $0.executablePath?.hasSuffix("/CoreServices/Finder.app/Contents/MacOS/Finder") == true },
+            "Finder is missing from the live list"
+        )
+        XCTAssertEqual(finder.displayName, "Finder")
+    }
+
     func testLiveRowsAreRankedLargestFootprintFirst() {
         let rows = ProcessList.rows(from: LiveProcesses.readings(topSample: LiveProcesses.topSample()))
         let sizes = rows.compactMap(\.footprintBytes)
