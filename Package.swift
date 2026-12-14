@@ -18,7 +18,11 @@ let package = Package(
             dependencies: [.product(name: "BarSnapshot", package: "bar-kit")],
             path: "Sources/MemoryCore"
         ),
-        .executableTarget(name: "MemoryBar", dependencies: ["MemoryCore"], path: "Sources/MemoryBar"),
+        .executableTarget(
+            name: "MemoryBar",
+            dependencies: ["MemoryCore", .product(name: "BarSnapshot", package: "bar-kit")],
+            path: "Sources/MemoryBar"
+        ),
         .executableTarget(
             name: "memory-bar-snapshot",
             dependencies: ["MemoryCore", .product(name: "BarSnapshot", package: "bar-kit")],

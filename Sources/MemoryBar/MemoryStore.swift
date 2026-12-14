@@ -1,10 +1,45 @@
 import AppKit
+import BarSnapshot
 import Foundation
 import SwiftUI
 import MemoryCore
 
+/// The two readings bar-kit's RefreshSchedule polls while it waits — whether
+/// the popup is open and whether the displays sleep. The schedule polls them
+/// from whatever thread its wait runs on, while the popup and the workspace
+/// notices report them from the main thread, so they sit behind a lock
+/// rather than on the main actor: a reading taken off the main actor must
+/// never race the main thread's writes.
+private final class RefreshSignals: @unchecked Sendable {
+    private let lock = NSLock()
+    private var popupOpen = false
+    private var displaysAsleep = false
+
+    var isPopupOpen: Bool { withLock { popupOpen } }
+
+    var areDisplaysAsleep: Bool { withLock { displaysAsleep } }
+
+    func setPopupOpen(_ isOpen: Bool) {
+        withLock { popupOpen = isOpen }
+    }
+
+    func setDisplaysAsleep(_ isAsleep: Bool) {
+        withLock { displaysAsleep = isAsleep }
+    }
+
+    private func withLock<T>(_ body: () -> T) -> T {
+        lock.lock()
+        defer { lock.unlock() }
+        return body()
+    }
+}
+
 @MainActor
 final class MemoryStore: ObservableObject {
+    /// The Source bar-kit names this Bar by, for its schedule and its
+    /// Wanted file.
+    private static let source = "memory-bar"
+
     @Published private(set) var reading = MemoryReading(
         totals: LiveTotals.read(),
         totalCPUUsed: 0,
@@ -20,37 +55,74 @@ final class MemoryStore: ObservableObject {
     /// item once per display when its image changes.
     @Published private(set) var barLabelImage = NSImage()
 
-    private var timer: Timer?
-    private let refreshInterval: TimeInterval = 3
     private var cpuSampler = CPUUsageSampler()
     private var topCache = TopFootprintCache()
     private var isRefreshInFlight = false
     /// The rolling day of memory use, loaded so the window outlives a restart.
     private var memoryUseRecord = MemoryUseRecordFile.load(from: MemoryUseRecordFile.defaultURL)
-    /// Whether the popup is shown, told by its appearance in ContentView.
-    private var popupIsOpen = false
-    /// True from the popup opening until a process read has started for
-    /// that opening, so that tick reads at once even inside the fifteen
-    /// second Watched interval. `popupDidOpen` sets it and calls
-    /// `refresh()` itself, and the read that starts there clears it as
-    /// that read starts. It is left set only when a read already in
-    /// flight makes `refresh()` return early before a new read starts,
-    /// so the next tick reads instead of waiting out the interval.
-    private var popupOpenedAwaitingRead = false
-    /// When the process list was last read, the start of that read. The
-    /// tick decision measures the Watched interval from here.
+    /// When the process list was last read, the start of that read. A refresh
+    /// that does not read the process list keeps this time in its Bar
+    /// Snapshot beside the last list.
     private var lastProcessReadAt: Date?
-    /// When the totals were last read. The tick decision measures the
-    /// totals and Bar label intervals from here.
-    private var lastTotalsReadAt: Date?
+    /// Whether any refresh has run since launch. The first one reads the
+    /// process list even when a fresh Memory Use Sample from before the
+    /// relaunch would otherwise excuse it, because no list is in hand yet.
+    private var hasRefreshed = false
     /// The Bar label text and colour currently shown, so a refresh whose
     /// label is unchanged publishes no new image.
     private var displayedBarLabel = DisplayedBarLabel()
+    /// The Snapshot file the app replaces whole after every refresh, and
+    /// the Wanted file it reads to decide whether memory-bar is Watched.
+    private let snapshotFile = SnapshotFile()
+    /// The popup-open and displays-asleep readings the schedule polls.
+    private let signals = RefreshSignals()
+    /// The workspace notices this store watches, kept so they can be
+    /// removed when the store goes.
+    private var watching: [NSObjectProtocol] = []
+    /// The schedule's run, cancelled when the store goes.
+    private var scheduleTask: Task<Void, Never>?
 
     init() {
-        refresh()
-        timer = Timer.scheduledTimer(withTimeInterval: refreshInterval, repeats: true) { [weak self] _ in
-            Task { @MainActor in self?.refresh() }
+        let signals = self.signals
+        // The displays-asleep reading comes from the workspace's screen
+        // sleep and wake notices: nobody can see the menu bar while the
+        // displays sleep, and bar-kit's schedule refreshes not at all then,
+        // so no Memory Use Sample is stored during a sleep either.
+        let centre = NSWorkspace.shared.notificationCenter
+        watching.append(centre.addObserver(
+            forName: NSWorkspace.screensDidSleepNotification, object: nil, queue: .main
+        ) { [signals] _ in
+            signals.setDisplaysAsleep(true)
+        })
+        watching.append(centre.addObserver(
+            forName: NSWorkspace.screensDidWakeNotification, object: nil, queue: .main
+        ) { [signals] _ in
+            signals.setDisplaysAsleep(false)
+        })
+
+        // memory-bar refreshes on bar-kit's shared schedule instead of its
+        // own timer: every 15 seconds while Watched, every 60 seconds
+        // otherwise, at once when someone starts looking, and not at all
+        // while the displays sleep. The schedule reads Watched itself
+        // from the popup-open signal below and the Wanted file through
+        // SnapshotFile, so memory-bar keeps no reader of that file.
+        let schedule = RefreshSchedule(
+            source: Self.source,
+            snapshotFile: snapshotFile,
+            popupOpen: { signals.isPopupOpen },
+            displaysAsleep: { signals.areDisplaysAsleep }
+        )
+        scheduleTask = Task { [weak self] in
+            try? await schedule.run { [weak self] in
+                await self?.refresh()
+            }
+        }
+    }
+
+    deinit {
+        scheduleTask?.cancel()
+        for token in watching {
+            NSWorkspace.shared.notificationCenter.removeObserver(token)
         }
     }
 
@@ -71,76 +143,89 @@ final class MemoryStore: ObservableObject {
         ProcessList.filtered(reading.processes, search: searchText)
     }
 
-    /// The popup opened: the rows it already holds stay on screen at once,
-    /// and this asks for a fresh read now rather than at the next timer
-    /// tick, so fresh sizes follow within about a second.
+    /// The popup opened: the rows it already holds stay on screen at once.
+    /// No read starts here, because the schedule notices the popup-open
+    /// signal within a second and refreshes at once when Looking starts.
     func popupDidOpen() {
-        popupIsOpen = true
-        popupOpenedAwaitingRead = true
-        refresh()
+        signals.setPopupOpen(true)
     }
 
-    /// The popup closed: the popup half of Watched ends on the next tick.
+    /// The popup closed: the popup half of Watched ends, and the schedule
+    /// returns to its sixty-second wait at the next refresh.
     func popupDidClose() {
-        popupIsOpen = false
-        popupOpenedAwaitingRead = false
+        signals.setPopupOpen(false)
     }
 
-    /// One timer tick (every three seconds, so the popup opening and the
-    /// Wanted file's renewal are noticed promptly). MemoryCore's decision
-    /// says whether this tick reads the totals, Total CPU Used and the
-    /// Bar label — every fifteen seconds while Watched, every sixty
-    /// otherwise, at once on the tick the popup opens — and whether it
-    /// also reads the whole process list; the rules are MemoryCore's, and
-    /// this store only tracks the facts it passes in (the popup state,
-    /// the flag that the popup opened awaiting a read, and the times of
-    /// the last reads), plus the Wanted file's modification time and the
-    /// newest Memory Use Sample time, which the Wanted file and the
-    /// record hold. A tick that is not due for the totals reads only the
-    /// Wanted file's modification time. Total CPU Used is therefore the
-    /// average since the previous totals refresh. The process read runs
-    /// off the main thread because a fresh `top` sample costs about half
-    /// a second; the totals and CPU ticks are cheap enough to read on the
-    /// spot. Refresh passes `forceTopSample`, which reads the totals and
-    /// the process list with a fresh `top` sample without waiting for the
-    /// decision.
-    func refresh(forceTopSample: Bool = false) {
+    /// One refresh, on bar-kit's schedule or from the popup's Refresh
+    /// button. Every refresh reads the totals and Total CPU Used, which
+    /// are cheap. MemoryCore's decision says whether this refresh also
+    /// reads the whole process list — while Watched, when a Memory Use
+    /// Sample is due, or on the first refresh since launch — and the
+    /// Refresh button passes `forceTopSample`, which reads the process
+    /// list with a fresh `top` sample without waiting for the decision.
+    /// A refresh that does not read the process list keeps the last list
+    /// and its read time in the Bar Snapshot it saves. The process read
+    /// runs off the main thread because a fresh `top` sample costs about
+    /// half a second. After the reading is in hand, the Bar Snapshot is
+    /// built by MemoryCore's builder and saved whole to the Snapshot file
+    /// for the status page.
+    func refresh(forceTopSample: Bool = false) async {
+        guard !isRefreshInFlight else { return }
+        isRefreshInFlight = true
+        defer { isRefreshInFlight = false }
+
         let now = Date()
+        let isWatched = snapshotFile.isLooking(
+            source: Self.source,
+            popupOpen: signals.isPopupOpen,
+            now: now
+        )
         let decision = MemoryCore.decision(
             at: now,
-            popupIsOpen: popupIsOpen,
-            popupOpened: popupOpenedAwaitingRead,
-            wantedModifiedAt: WantedFile.modificationTime(at: WantedFile.defaultURL),
-            lastProcessReadAt: lastProcessReadAt,
-            lastTotalsReadAt: lastTotalsReadAt,
+            isWatched: isWatched,
+            isFirstRefresh: !hasRefreshed,
             newestMemoryUseSampleAt: memoryUseRecord.newestMemoryUseSampleTime
         )
-        if forceTopSample || decision.readsTotals {
-            reading.totals = LiveTotals.read()
-            if let ticks = LiveCPU.read() {
-                reading.totalCPUUsed = cpuSampler.sample(ticks)
-            }
-            lastTotalsReadAt = now
-            publishBarLabelImageIfChanged()
+        hasRefreshed = true
+
+        reading.totals = LiveTotals.read()
+        if let ticks = LiveCPU.read() {
+            reading.totalCPUUsed = cpuSampler.sample(ticks)
         }
-        guard !isRefreshInFlight else { return }
-        guard forceTopSample || decision.readsProcesses else { return }
-        popupOpenedAwaitingRead = false
-        lastProcessReadAt = now
-        isRefreshInFlight = true
-        let cached = topCache
-        let force = forceTopSample
-        let maximumAge = decision.topMaximumAge
-        Task { @MainActor in
-            let reading = await Self.read(cache: cached, at: now, force: force, maximumAge: maximumAge)
-            self.topCache = reading.cache
-            self.reading.processes = reading.rows
-            self.sizesAreApproximate = reading.top.isApproximate
-            self.hasReadProcesses = true
-            self.lastUpdated = Date()
-            self.isRefreshInFlight = false
-            self.recordMemoryUse(at: now)
+        publishBarLabelImageIfChanged()
+
+        if forceTopSample || decision.readsProcesses {
+            lastProcessReadAt = now
+            let cached = topCache
+            let result = await Self.read(
+                cache: cached,
+                at: now,
+                force: forceTopSample,
+                maximumAge: decision.topMaximumAge
+            )
+            topCache = result.cache
+            reading.processes = result.rows
+            sizesAreApproximate = result.top.isApproximate
+            hasReadProcesses = true
+            lastUpdated = Date()
+            recordMemoryUse(at: now)
         }
+
+        let snapshot = BarSnapshotBuilder.make(
+            reading: reading,
+            sizesAreApproximate: sizesAreApproximate,
+            processesReadAt: lastProcessReadAt,
+            generatedAt: Date(),
+            refreshSeconds: Int(
+                isWatched
+                    ? RefreshSchedule.intervalWhileLooking
+                    : RefreshSchedule.intervalWhileNotLooking
+            )
+        )
+        let snapshotFile = self.snapshotFile
+        await Task.detached(priority: .utility) {
+            try? snapshotFile.write(snapshot)
+        }.value
     }
 
     /// Publishes a new Bar label image only when the label's text or
@@ -158,7 +243,9 @@ final class MemoryStore: ObservableObject {
     /// due, which its one-a-minute interval decides. The sample reuses the rows
     /// this refresh already read, so recording adds no subprocess and no second
     /// process-table read; only the once-a-minute whole-file write leaves the
-    /// main thread.
+    /// main thread. No refresh runs while the displays sleep, so no sample
+    /// is stored then; a Memory Drop across a sleep shows as one drop
+    /// between the samples on either side.
     private func recordMemoryUse(at time: Date) {
         guard memoryUseRecord.record(
             at: time,

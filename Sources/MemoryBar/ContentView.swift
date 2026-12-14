@@ -113,7 +113,7 @@ struct ContentView: View {
                     .foregroundColor(.secondary)
             }
             Spacer()
-            Button("Refresh") { store.refresh(forceTopSample: true) }
+            Button("Refresh") { Task { await store.refresh(forceTopSample: true) } }
             Button("Quit") { NSApp.terminate(nil) }
         }
         .padding(8)
