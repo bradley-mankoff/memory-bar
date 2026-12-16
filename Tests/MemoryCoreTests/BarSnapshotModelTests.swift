@@ -8,7 +8,9 @@ import MemoryCore
 /// These tests check what the model carries for the Bar label and for
 /// the popup's process list — the Bar label text and color the Bar label
 /// view draws, and the rows the Search field narrows to — never how
-/// either value was built behind that seam.
+/// either value was built behind that seam. bar-kit's `BarSnapshotModel`
+/// runs on the main actor, so the whole suite is marked `@MainActor`.
+@MainActor
 final class BarSnapshotModelTests: XCTestCase {
     func testModelCarriesTheBarLabelTextOfTheHandedInSnapshot() {
         let model = BarSnapshotModel()
